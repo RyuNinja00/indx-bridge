@@ -505,6 +505,59 @@ class IndxBridge:
         a = self._status().get("active_tool")
         return a if isinstance(a, int) else None
 
+    def _indx_refuses(self, action, d):
+        """INDX's own hint (printer.indx_api.screen.actions, API 1.2,
+        beta.12.1) on whether it would run ACTION (load, unload) for tool d
+        now: its one-sentence reason when not, else None. Read before the
+        lane moves, so the bridge does not push filament into a tool INDX
+        then refuses to load. Only a hint: INDX's command still decides.
+        None on an older INDX (api_minor below 2) or when INDX has no hint.
+        "A tool change is running" is left out: INDX reads it as a change
+        marker plus Klipper busy, and Klipper is always busy here (this
+        command), so a marker a failed change left would refuse wrongly."""
+        st = self._status()
+        try:
+            if int(st.get("api_minor") or 0) < 2:
+                return None
+        except (TypeError, ValueError):
+            return None
+        try:
+            a = ((st.get("screen") or {}).get("actions") or {}).get(action)
+            if not a:
+                return None
+            whys = []
+            if a.get("allowed") is False:
+                whys.append(a.get("why"))
+            t = (a.get("tools") or {}).get(str(d)) or {}
+            if t.get("allowed") is False:
+                whys.append(t.get("why"))
+        except Exception:
+            logging.exception("INDX Bridge: indx_api screen actions")
+            return None
+        for w in whys:
+            w = str(w or "INDX gives no reason.")
+            if not w.startswith("A tool change is running"):
+                return w
+        return None
+
+    def _check_indx(self, action, d, gcmd=None):
+        why = self._indx_refuses(action, d)
+        if why:
+            raise (gcmd or self.gcode).error("INDX Bridge: INDX would not %s T%d now: %s Nothing moved." % (action, d, why))
+
+    def _skip_refused(self, action, docks, gcmd):
+        """Load all and unload all: leave out the tools INDX would refuse,
+        and say why, before any lane moves. All refused: an error."""
+        keep, skip = [], []
+        for d in docks:
+            why = self._indx_refuses(action, d)
+            (skip if why else keep).append((d, why))
+        if skip:
+            gcmd.respond_info("INDX Bridge: not %sing %s" % (action, "; ".join("T%d (%s)" % (d, w) for d, w in skip)))
+        if not keep:
+            raise gcmd.error("INDX Bridge: INDX would not %s any of these tools now. Nothing moved." % action)
+        return [d for d, _ in keep]
+
     def _no_heat_tools(self):
         try:
             return set(int(t) for t in (self._status().get("no_heat_tools") or []))
@@ -782,6 +835,10 @@ class IndxBridge:
             gcmd.respond_info("INDX Bridge: %s has no filament at its load sensor: T%d loads as INDX does by hand (push the filament in to the gears)"
                               % (lane.name, t))
             need = False
+        if ram == 1 or (ram != 0 and need):
+            # LOAD_FILAMENT from INDX's page, a touch screen or a slicer: the
+            # same check before the lane moves
+            self._check_indx("load", t, gcmd)
         self.in_load = True
         try:
             if ram == 1 or (ram != 0 and need):
@@ -875,6 +932,7 @@ class IndxBridge:
     def _load(self, d, typ="", color=""):
         lane = self.lanes[d]
         paused = self._gate("load", d)
+        self._check_indx("load", d)
         if self._has_filament(d):
             raise self.gcode.error("INDX Bridge: T%d already has filament (INDX records %s). Unload it first."
                                    % (d, self._vars().get("t%d_material" % d)))
@@ -960,6 +1018,9 @@ class IndxBridge:
     def _unload(self, d):
         lane = self.lanes[d]
         paused = self._gate("unload", d)
+        if self._has_filament(d):
+            # an empty tool only has its lane go home: nothing for INDX to refuse
+            self._check_indx("unload", d)
         back = self._pause_enter() if paused else None
         if self._has_filament(d):
             # INDX picks the tool up (its lane syncs at the pickup), shapes the
@@ -1205,6 +1266,7 @@ class IndxBridge:
         for d in docks:
             if not self._material(self.lanes[d], typ):
                 raise gcmd.error("INDX Bridge: which material is in %s? Give TYPE= for the lanes without one in AFC. Nothing loaded." % self.lanes[d].name)
+        docks = self._skip_refused("load", docks, gcmd)
         for d in self._order(docks):
             self._load(d, typ)
 
@@ -1336,6 +1398,7 @@ class IndxBridge:
         if not docks:
             gcmd.respond_info("INDX Bridge: nothing to unload")
             return
+        docks = self._skip_refused("unload", docks, gcmd)
         for d in self._order(docks):
             self._unload(d)
 

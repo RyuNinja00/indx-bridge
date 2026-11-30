@@ -1360,6 +1360,56 @@ def run_all():
     homes = [l for l in LOG if l.startswith("lane_move")]
     check("unload all: every loaded tool, each lane home", len(homes) == 3 and all(sv["t%d_material" % d] == "NONE" for d in (0, 1, 2)), homes)
 
+    # ---- INDX's hints before a lane moves (API 1.2, beta.12.1: screen.actions) ----
+    def hints(api, load_tools=None, unload_tools=None, load_why=None, minor=2):
+        def act(why, tools):
+            return {"allowed": why is None, "why": why, "per_tool": True,
+                    "tools": {str(t): {"allowed": False, "why": w} for t, w in (tools or {}).items()}}
+        api.extra = {"api_minor": minor, "screen": {"actions": {"load": act(load_why, load_tools), "unload": act(None, unload_tools)}}}
+
+    p, afc, api, remap, b = setup()
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    hints(api, load_tools={1: "The T1 dock is not measured yet."})
+    del LOG[:]
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD LANE=lane2 TYPE=PLA"))
+    moved = [l for l in LOG if l.startswith(("ram ", "lane_", "run INDX_CHANGE_TOOL", "feed "))]
+    check("load: INDX would refuse T1 (dock not measured): refused with INDX's reason, nothing moved",
+          r and "dock is not measured" in r and not moved and sv.get("t1_material", "NONE") in ("NONE", None), (r, moved))
+    r = err(lambda: g.cmd("LOAD_FILAMENT TOOL=1 TYPE=PLA"))
+    moved = [l for l in LOG if l.startswith(("ram ", "lane_", "feed "))]
+    check("LOAD_FILAMENT (INDX's page, a touch screen): the same check before the ram", r and "not measured" in r and not moved, (r, moved))
+    hints(api, load_why="T3 may be half on the head: check the head first.")
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA"))
+    check("load: INDX refuses every load (a tool may be half on the head): refused, nothing moved",
+          r and "half on the head" in r and not [l for l in LOG if l.startswith("ram ")], r)
+    hints(api, load_why="A tool change is running.")
+    g.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+    check("load: 'A tool change is running' is not trusted from inside the bridge's own command (Klipper is busy with it)",
+          "feed T0 following=lane1" in LOG, [l for l in LOG if l.startswith("feed")])
+    p, afc, api, remap, b = setup()
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    hints(api, load_tools={1: "The T1 dock is not measured yet."}, minor=1)
+    g.cmd("INDX_BRIDGE_LOAD LANE=lane2 TYPE=PLA")
+    check("an INDX before api_minor 2: no hints read, the load runs as before", "feed T1 following=lane2" in LOG, LOG[-3:])
+
+    p, afc, api, remap, b = setup()
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    sv.update({"ref_tool": 0})
+    hints(api, load_tools={2: "T2 is a tool without heating."})
+    del LOG[:]
+    g.cmd("INDX_BRIDGE_LOAD_ALL TYPE=PLA")
+    feeds = [l for l in LOG if l.startswith("feed")]
+    check("load all: the tool INDX would refuse is left out and named, the others load",
+          "feed T2 following=lane3" not in feeds and "feed T0 following=lane1" in feeds
+          and any("not loading T2 (T2 is a tool without heating.)" in m for m in g.info), (feeds, g.info[-4:]))
+    hints(api, unload_tools={1: "The T1 dock is not measured yet."})
+    del LOG[:]
+    g.cmd("INDX_BRIDGE_UNLOAD_ALL")
+    check("unload all: the refused tool keeps its filament, its lane stays", sv["t1_material"] != "NONE" and sv["t0_material"] == "NONE",
+          (sv["t0_material"], sv["t1_material"]))
+    r = err(lambda: g.cmd("INDX_BRIDGE_UNLOAD LANE=lane2"))
+    check("unload: INDX would refuse: refused with its reason, the lane stays", r and "not measured" in r and sv["t1_material"] != "NONE", r)
+
     # ---- unload ----
     p, afc, api, remap, b = setup()
     g, sv = p.gcode, p.objects["save_variables"].allVariables
