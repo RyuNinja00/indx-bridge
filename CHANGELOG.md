@@ -2,6 +2,17 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.2
+
+Checked against INDX v1.0-beta.12.1. Every name, command, event and latch move the bridge uses is still there (`check_compat.py` and the tests against beta.12.1's `indx_remap.py` pass). Beta 12 changed nothing for extensions; beta.12.1 brings extension API 1.1 and 1.2 (`api_minor` 2). What that means here:
+
+- **A tool change a Klipper error ends now sends one `tool_state`** (API 1.1), from inside Klipper's error handling and before INDX syncs back what an interrupted latch move had unsynced. The bridge matched the lanes right there, and INDX's sync back then put the old lane back on the extruder: after a park that died mid-latch, the lane of a tool that may already be in its dock followed the extruder until the next event. Inside a latch move the bridge now leaves it and runs `INDX_BRIDGE_SYNC QUIET=1` once the failed command has unwound, under the G-code lock (no G-code from the handler, as INDX asks). A new test covers it; the old bridge fails it.
+- **`resume` with `REDONE`** (API 1.1): the redone change sends its own pickup and park events, which the bridge already follows. Nothing to change.
+- **`latch_guard`** (API 1.1): INDX enforces it itself on the full install, and the bridge's unload pull runs through `_TC_LATCH_MOVE`, which the guard counts as INDX's. Nothing to change.
+- **`screen` for touch screens** (API 1.2): its `change` action sends `_INDX_CHANGE_TOOL TOOL=n` when a tool manager owns `T<n>`, and its `load` sends `INDX_LOAD` / `LOAD_FILAMENT`. All of these reach the bridge through INDX's events and the wrapped `LOAD_FILAMENT`, as INDX's own page does.
+
+After updating INDX to beta.12.1, restart Moonraker and Klipper as Bondtech's notes say (not only `RESTART`), then run `check_compat.py`.
+
 ## 0.3.1
 
 - **One spelling for the name in messages.** Console messages start with `INDX Bridge:` (0.3.0 printed `INDX-Bridge:`), the same as the name everywhere else. The name is used in three forms only: `INDX Bridge` in text and messages, `indx-bridge` for the folder, repository and zip, `indx_bridge` / `INDX_BRIDGE_*` in the configuration and commands.

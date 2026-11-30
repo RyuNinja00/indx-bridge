@@ -6,7 +6,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license,
 # like Klipper, Kalico, AFC and INDX.
 #
-# Written against INDX v1.0-beta.11 (beta.7, beta.6 and beta.5 work too), AFC DEV
+# Written against INDX v1.0-beta.12.1 (beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV
 # 1e400e2 (2026-11) and current Kalico. tools/check_compat.py checks an install.
 #
 # INDX does every tool change, load and unload. AFC drives the lanes:
@@ -62,7 +62,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 EMPTY = ("", "NONE", "None", "none", None)
 DEFAULTS = {"ram_relief": 0.0, "unload_chunk": 8.0, "prime_test": False, "print_check": "warn",
             "load_type": "none", "spool_join": True}
@@ -676,6 +676,15 @@ class IndxBridge:
 
     def _ev_reconcile(self, p):
         # outside a change, or at its next fire point: INDX's state settled
+        if getattr(self.api, "latch_depth", 0) > 0:
+            # Inside a latch move. INDX beta.12.1 (API 1.1) sends one
+            # tool_state when a command error ends a change, from inside
+            # Klipper's error handling and before INDX syncs back what the
+            # latch move unsynced: lanes matched now would be undone by that.
+            # Match them once the failed command has unwound, under the G-code
+            # lock (no G-code from this handler, as INDX asks).
+            self.reactor.register_callback(lambda e: self._run_locked("INDX_BRIDGE_SYNC QUIET=1"))
+            return
         self._reconcile()
 
     def _ev_boot(self, p):

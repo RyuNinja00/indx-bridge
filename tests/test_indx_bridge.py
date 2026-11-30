@@ -936,7 +936,7 @@ def run_all():
     g.cmd("INDX_BRIDGE_SYNC")
     check("sync: takes it back", b._commands_state() == [])
     g.cmd("INDX_BRIDGE_STATUS")
-    check("status prints", any("INDX Bridge 0.3.1: on" in m for m in g.info), g.info[-1:])
+    check("status prints", any("INDX Bridge 0.3.2: on" in m for m in g.info), g.info[-1:])
     check("get_status for macros and the page", b.get_status(0)["enabled"] and b.get_status(0)["sensors"]["0"] == "lane1_prep")
 
     def bad(p2, afc2):
@@ -998,6 +998,28 @@ def run_all():
     check("stopped park, INDX_FORGET_TOOL, then a pickup of T1: lane2 synced", synced(afc) == ["lane2"], synced(afc))
     lm = [l for l in LOG if l.startswith("latch move")]
     check("by hand too: no lane follows a latch move", lm and all(l.endswith("following=none") for l in lm), lm)
+
+    # ---- beta.12.1 (API 1.1): a change a command error ended mid-latch ----
+    # INDX sends one tool_state from Klipper's error handling, then syncs
+    # back what the latch move had unsynced (latch_restore).
+    p, afc, api, remap, b = setup()
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    sv.update({"t0_material": "PLA", "t1_material": "PETG", "t2_material": "NONE", "t3_material": "PLA"})
+    g.cmd("_INDX_CHANGE_TOOL TOOL=0")
+    held = [l for l in p.indx.lanes() if l.kl_synced]
+    for l in held:
+        l.kl_synced = False             # latch_release
+    api.latch_depth = 1
+    sv["active_tool"], sv["seat_suspect"] = 0, 0    # the park died: T0 may be in its dock
+    p.indx.ev("tool_state", tool=0, state="attention", active=0)
+    check("tool_state inside a failed latch move: the bridge does not match the lanes there and then",
+          p.indx.following() == "none", p.indx.following())
+    for l in held:
+        l.kl_synced = True              # INDX's latch_restore after the error
+    api.latch_depth = 0
+    p.reactor.run()
+    check("after INDX's sync back: the bridge matches the lanes (the suspect tool's lane does not follow)",
+          p.indx.following() == "none" and synced(afc) == [], (p.indx.following(), synced(afc)))
 
     p, afc, api, remap, b = setup(manager=False)
     p.objects["save_variables"].allVariables["t1_material"] = "PLA"
