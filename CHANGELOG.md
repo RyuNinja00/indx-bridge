@@ -2,6 +2,11 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.5
+
+- **Cold pull on a lane-fed tool: the lane follows the pull.** INDX's cold pull (`_INDX_COLD_PULL_RUN`) pulls about 75 mm back as latch moves, and INDX unsyncs the lane for them. The tool pushed that filament back into a lane standing still. The bridge now wraps `_INDX_COLD_PULL_RUN` and, only inside it, `_TC_LATCH_MOVE`: each move back runs in parts (`unload_chunk`) with the lane following, as the unload does. Every other latch move passes straight on. The lane is not taken home afterwards, so a wide plug does not have to travel the tube. The console says where the plug is and how to bring it back (`INDX_BRIDGE_UNLOAD`). The unload's chunked pull is now one helper shared by both.
+- **Found in INDX beta.15 (not the bridge):** `_INDX_COLD_PULL_RUN` writes its pull as `_TC_LATCH_MOVE E=-10 F2400 I=99` and `... F900 I=99`, with `F` missing `=`. Klipper's parser for named commands rejects that as "Malformed command", so INDX's cold pull may stop at the pull on any printer. Not checked against Kalico's source; worth reporting to Bondtech. The bridge reads `E`/`F` from the command, so it follows correctly once INDX writes `F=`.
+
 ## 0.3.4
 
 A second pass over 0.3.3 against INDX v1.0-beta.15.

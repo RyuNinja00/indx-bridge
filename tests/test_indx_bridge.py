@@ -1488,6 +1488,37 @@ def run_all():
     check("unload: nothing synced after, AFC has no loaded lane", synced(afc) == [] and afc.ext.lane_loaded is None)
     check("unload: no waiting on the G-code lock", no_deadlock())
 
+    # ---- INDX's cold pull on a lane-fed tool: the lane follows the pull ----
+    def cold(p, afc):
+        g, indx = p.gcode, p.indx
+        def run(c):
+            t = c.get_int("TOOL")
+            indx.change(t)
+            g.run_script_from_command("_TC_LATCH_MOVE E=5 F=300")          # a forward latch move: not a pull
+            g.run_script_from_command("_TC_LATCH_MOVE E=-10 F=2400 I=99")  # break free
+            g.run_script_from_command("_TC_LATCH_MOVE E=-65 F=900 I=99")   # out of the gears
+            indx.sv["t%d_material" % t] = "NONE"
+            indx.ev("filament_state", tool=t, loaded=0)
+        g.register_command("_INDX_COLD_PULL_RUN", run)
+    p, afc, api, remap, b = setup(pre=cold)
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    sv.update({"t1_material": "PLA"})
+    del LOG[:]
+    g.cmd("_INDX_COLD_PULL_RUN TOOL=1 HOT=220 PULL=90")
+    p.reactor.run()
+    seq = [l for l in LOG if l.startswith(("latch E", "lane_adv", "lane_move"))]
+    latch = [l for l in seq if l.startswith("latch E")]
+    check("cold pull: the forward latch move passes straight on", latch[0].startswith("latch E=5.000 "), latch[:1])
+    check("cold pull: both pulls in parts of 8 mm at most, the lane following each (75 mm back)",
+          len([l for l in latch if "E=-" in l]) == 2 + 9 and len([l for l in seq if l.startswith("lane_adv")]) == 11
+          and abs(afc.lanes["lane2"].net + 75.0) < 0.01, seq)
+    check("cold pull: the lane is not taken home (the plug stays in the tube)", not [l for l in seq if l.startswith("lane_move")], seq)
+    check("cold pull: one message where the plug is", sum("followed the cold pull back 75 mm" in m for m in g.info) == 1, g.info[-3:])
+    check("cold pull: nothing synced after, no waiting on the G-code lock", synced(afc) == [] and no_deadlock(), synced(afc))
+    del LOG[:]
+    g.cmd("_TC_LATCH_MOVE E=-10 F=900")
+    check("a latch move outside a cold pull passes straight on", [l for l in LOG if l.startswith(("latch E", "lane_adv"))] == ["latch E=-10.000 following=none"], LOG)
+
     sv.update({"t0_material": "PLA"})
     del LOG[:]
     g.cmd("INDX_UNLOAD TOOL=0 CONFIRM=1")

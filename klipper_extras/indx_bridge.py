@@ -63,10 +63,10 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
-OPTIONAL_WRAPS = ("_INDX_FIL_LOAD",)
+OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")
 EMPTY = ("", "NONE", "None", "none", None)
 DEFAULTS = {"ram_relief": 0.0, "unload_chunk": 8.0, "prime_test": False, "print_check": "warn",
             "load_type": "none", "spool_join": True}
@@ -112,6 +112,9 @@ class IndxBridge:
         self.pulled = None         # dock whose filament the unload pull took out of the gears
         self.rammed = set()        # docks whose lane is rammed to the gears, not fed yet
         self.in_load = False
+        self.cold_pull = None      # dock in INDX's cold pull: its lane follows the pull back
+        self.cold_pulled = 0.0     # mm the lane followed in that cold pull
+        self.following_pull = False
         self.resume_temp = None    # nozzle target of a paused print, put back after a paused load
         self.evt = {}              # prep sensor name -> time of its last runout event
         self.events_ok = False     # this Klipper sends filament:runout / filament:insert
@@ -435,6 +438,11 @@ class IndxBridge:
                 # now. Wrapped the same way; inside the LOAD_FILAMENT wrapper
                 # (in_load) it passes straight through, so there is one ram.
                 ("_INDX_FIL_LOAD", self._cmd_load_filament, "Inner - LOAD_FILAMENT's load under INDX's own name (INDX_LOAD, INDX_LOAD_ALL, the menu); with a lane feeding TOOL=: the lane rams to the gears first and follows the load (INDX Bridge)"),
+                # the cold pull: its pull (latch moves back) with the lane
+                # following in parts, as the unload's; the latch move wrap
+                # passes everything else straight on
+                ("_INDX_COLD_PULL_RUN", self._cmd_cold_pull_run, "Inner - INDX_COLD_PULL once T is on the head; with a lane feeding T: the lane follows the pull back (INDX Bridge)"),
+                ("_TC_LATCH_MOVE", self._cmd_latch_move, "Inner - latch move. In a cold pull of a lane-fed tool, a move back runs in parts with the lane following (INDX Bridge)"),
                 ("INDX_LOAD_FILAMENT", self._cmd_indx_load_filament, "INDX's feed to the melt zone and prime; in a bridge load the lane is synced to the extruder right before it (INDX Bridge)"),
                 ("_INDX_UNLOAD_PULL", self._cmd_unload_pull, "Inner - INDX_UNLOAD's pull out of the gears; with a lane feeding the tool: in parts, the lane taking each back (INDX Bridge)"),
                 ("INDX_RUNOUT", self._cmd_indx_runout, "A spool ran out in DOCK=<n> (PRESENT=1: loaded again): INDX's spool join, or a pause without a partner. Runs after this command (INDX Bridge: the stock one waits on its own G-code lock)"),
@@ -982,24 +990,62 @@ class IndxBridge:
         lane = self.lanes.get(t)
         if lane is None or not self.enabled:
             return prev(gcmd)
-        SM = self.enums[0]
         length = abs(float(self._macro_var("INDX_UNLOAD", "unload_length", 65.0)))
         speed = float(self._macro_var("INDX_UNLOAD", "unload_speed", 15.0))
         cur = self._macro_var("_INDX_CONSTANTS", "run_current", None)
+        self._follow_pull(t, length, speed * 60.0, cur, "out of its gears")
+        self.pulled = t
+
+    def _follow_pull(self, t, length, feed, cur, what):
+        """Pull T's filament LENGTH mm back with latch moves at FEED mm/min,
+        its lane following. INDX unsyncs the lane for a latch move, and the
+        tool's gears would push the filament back into a lane that stands
+        still: in parts no longer than the buffer takes, the lane following
+        each."""
+        lane = self.lanes[t]
+        SM = self.enums[0]
         chunk = min(max(float(self._setting("unload_chunk") or 8.0), 2.0), 20.0)
         n = max(1, int(math.ceil(length / chunk)))
         step = length / n
-        # INDX unsyncs the lane for a latch move, and this pull is one: the
-        # tool's gears would push 65 mm back into a lane that stands still.
-        # In parts no longer than the buffer takes, the lane following each.
         lane.unsync_to_extruder()
         lane.do_enable(True)
-        self.gcode.respond_info("INDX Bridge: T%d out of its gears, %.0f mm in %d parts, %s following" % (t, length, n, lane.name))
-        for _ in range(n):
-            self.gcode.run_script_from_command("_TC_LATCH_MOVE E=-%.3f F=%.0f%s" % (step, speed * 60.0, (" I=%s" % cur) if cur is not None else ""))
-            lane.move_advanced(-step, SM.SHORT)
-        self.gcode.run_script_from_command("M400")
-        self.pulled = t
+        self.gcode.respond_info("INDX Bridge: T%d %s, %.0f mm in %d parts, %s following" % (t, what, length, n, lane.name))
+        self.following_pull = True
+        try:
+            for _ in range(n):
+                self.gcode.run_script_from_command("_TC_LATCH_MOVE E=-%.3f F=%.0f%s" % (step, feed, (" I=%s" % cur) if cur is not None else ""))
+                lane.move_advanced(-step, SM.SHORT)
+            self.gcode.run_script_from_command("M400")
+        finally:
+            self.following_pull = False
+
+    def _cmd_cold_pull_run(self, gcmd, prev):
+        t = gcmd.get_int("TOOL", None)
+        if t not in self.lanes or not self.enabled:
+            return prev(gcmd)
+        self.cold_pull, self.cold_pulled = t, 0.0
+        try:
+            prev(gcmd)
+        finally:
+            back = self.cold_pulled
+            self.cold_pull, self.cold_pulled = None, 0.0
+            self._reconcile()
+        if back > 0:
+            lane = self.lanes[t]
+            gcmd.respond_info("INDX Bridge: %s followed the cold pull back %.0f mm: the plug is in the tube above T%d. "
+                              "Take the tube off T%d to look at it, or INDX_BRIDGE_UNLOAD LANE=%s takes it back to the lane (a wide plug may catch)."
+                              % (lane.name, back, t, t, lane.name))
+
+    def _cmd_latch_move(self, gcmd, prev):
+        t = self.cold_pull
+        if t is None or self.following_pull or not self.enabled or self._active_tool() != t:
+            return prev(gcmd)
+        e = gcmd.get_float("E", 0.0)
+        if e >= 0:
+            return prev(gcmd)
+        # INDX's cold pull: a quick break-free pull, then out of the gears
+        self._follow_pull(t, -e, gcmd.get_float("F", 1500.0), gcmd.get("I", None), "cold pull")
+        self.cold_pulled += -e
 
     def _lane_home(self, d):
         """The lane back to its load sensor, unsynced: after the filament is

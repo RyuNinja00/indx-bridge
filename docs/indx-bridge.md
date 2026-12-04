@@ -4,9 +4,9 @@
 
 Four Box Turtle lanes feed four INDX tools, one lane per tool. INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.4, written against INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
+Version 0.3.5, written against INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
 
-**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1 and beta.15 (`tests/test_indx_bridge.py`: 154 checks, 175 with INDX's file). Go through the Test Plan before a real print.
+**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1 and beta.15 (`tests/test_indx_bridge.py`: 160 checks, 181 with INDX's file). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -78,6 +78,7 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 - **Calibration.** With the tool empty on the head and the lane unsynced, the lane feeds until the buffer's advance switch closes against the still gears, the same thing the ram does in a load. It does this fast, backs off 20 mm and comes in again slowly, then pulls the filament back to the load sensor and saves `dist_hub` (see "dist_hub" under AFC Settings).
 - **Load.** INDX's `LOAD_FILAMENT` is wrapped (and from beta.15 its inner `_INDX_FIL_LOAD`, which INDX's own loads call), so every way of loading works: the INDX page's Load button, `INDX_LOAD`, `INDX_LOAD_ALL`, AFC's Load button, `INDX_BRIDGE_LOAD`. With the empty tool on the head, the lane rams its filament to the tool's gears (the lane's buffer is the sensor), is synced, and INDX's load heats, feeds, primes and shapes the tip with the lane following.
 - **Unload.** INDX's unload pulls 65 mm out of the tool's gears as a latch move, and INDX unsyncs the lane for latch moves. Left alone, the tool would push 65 mm back into a lane that stands still. The bridge wraps that pull (`_INDX_UNLOAD_PULL`): it runs in parts (`unload_chunk`, 8 mm), the lane taking each part back, then the lane pulls the rest to its load sensor. This works from the INDX page's Unload button too.
+- **Cold pull.** `INDX_COLD_PULL` on a lane-fed tool loads like any load (the lane rams). Its pull back (about 75 mm, as latch moves) runs in the same parts with the lane following. The lane is not taken home after: the plug stays in the tube above the tool. Take the tube off the tool to look at it, or run `INDX_BRIDGE_UNLOAD LANE=<lane>` to bring it back to the lane (a wide plug may catch in the tube or hub).
 - **The tool on the head changed by hand.** Seating a tool by hand, releasing it, or telling INDX the head is empty (`INDX_SEAT_TOOL_BY_HAND`, `INDX_RELEASE_TOOL_BY_HAND`, `INDX_FORGET_TOOL`, the INDX page's "Head: by hand") moves the sync to the right lane at once. After a stopped park ("T<n> may still be on the head") INDX keeps the tool recorded on the head but not verified: its lane stays unsynced until you have said what is on the head.
 - **Tool changes.** INDX's, unchanged. AFC's `T<n>` and `CHANGE_TOOL LANE=` (the panel's tool buttons too) end in INDX's tool change, through INDX's tool map. INDX's own `CHANGE_TOOL TOOL=n` keeps working although AFC owns that command name.
 - **PAUSE and RESUME.** About 2 s after start, AFC wraps both: a Z hop on pause, and on resume a restore of the position and G-code offsets it saved. On INDX those jobs belong to INDX (the pause park, the way back, per-tool offsets), and INDX's own internal pauses would leave AFC's saved values stale. The bridge keeps AFC's wrappers for their bookkeeping and takes their moves out.
@@ -244,7 +245,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.4`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.5`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |
