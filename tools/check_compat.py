@@ -125,6 +125,8 @@ else:
            r"\[gcode_macro INDX_UNLOAD\]", r"\[gcode_macro _INDX_CHANGE_TOOL\]",
            r"\[gcode_macro INDX_SET_TEMP\]", r"\[gcode_macro INDX_SET_MATERIAL\]", r"variable_unload_length", r"filament_presets"])
     check("INDX beta.5+ extras (prime test, notes)", macros, [r"\[gcode_macro INDX_PRIME_TEST\]", r"\[gcode_macro _INDX_NOTE\]"], fatal=False)
+    if re.search(r"\[gcode_macro _INDX_FIL_LOAD\]", macros):
+        print("  note  INDX's own loads call _INDX_FIL_LOAD, LOAD_FILAMENT is an alias (beta.15+): the bridge wraps both")
     if "KEEP_F" in macros:
         print("  note  INDX's tool change puts the print's feedrate back (KEEP_F, beta.11+): the bridge passes it on")
     check("INDX latch moves that unsync the lanes (_TC_LATCH_MOVE, SG_HOME_E)", macros,

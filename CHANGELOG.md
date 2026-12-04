@@ -2,6 +2,16 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.3
+
+Checked against INDX v1.0-beta.15 (betas 13, 14, 14.1, 14.2 and 15 since 12.1). `check_compat.py` and the tests against beta.15's `indx_remap.py` pass (171 checks). One fix needed:
+
+- **INDX's own Load buttons no longer pushed the lane (beta.15).** Beta 15 moved INDX's load into an inner macro, `_INDX_FIL_LOAD`, so that a `LOAD_FILAMENT` of the printer's own cannot replace it. `LOAD_FILAMENT` is now a thin alias, and `INDX_LOAD`, `INDX_LOAD_ALL`, the INDX page's Load buttons, the setup's load step, the cold pull and the LCD menu call `_INDX_FIL_LOAD` directly. Those bypassed the bridge's wrapped `LOAD_FILAMENT`: INDX picked up the tool and fed with no filament rammed to the gears and the lane not following, ending in `filament load was not detected`. The bridge now wraps `_INDX_FIL_LOAD` the same way. `LOAD_FILAMENT` and `INDX_BRIDGE_LOAD` still ram once (the inner wrap passes straight through inside a bridge load). Before beta.15 there is no `_INDX_FIL_LOAD` and nothing changes. A new test covers it; 0.3.2 fails it.
+- **Checked and fine:** every INDX event the bridge listens to is still sent; `_INDX_UNLOAD_PULL` still runs through `_TC_LATCH_MOVE` (and `INDX_UNLOAD TOOLS=all`, beta 14, unloads through it tool by tool); `_INDX_FIL_LOAD` still feeds with `INDX_LOAD_FILAMENT`, where the bridge syncs the lane. Extension API 1.3 (`api_minor` 3) only adds fields for screens. INDX's new check for macros of your own with an INDX macro's name (`INDX_MACRO_CHECK`) reads the config files, not Python commands, so the bridge's wrapped commands do not trigger it and do not stop a print start.
+- `check_compat.py` notes when INDX's loads go through `_INDX_FIL_LOAD`.
+
+After updating INDX to beta.15: restart the Moonraker and Klipper services (not only `RESTART`), run `check_compat.py`, and look at the console for INDX's "macro of your own" warning: it would mean a `LOAD_FILAMENT` or similar in your `printer.cfg`, not the bridge. If the nozzle camera step ran, `INDX_CAM_OFF_BED` before homing (INDX's own new guard).
+
 ## 0.3.2
 
 Checked against INDX v1.0-beta.12.1. Every name, command, event and latch move the bridge uses is still there (`check_compat.py` and the tests against beta.12.1's `indx_remap.py` pass). Beta 12 changed nothing for extensions; beta.12.1 brings extension API 1.1 and 1.2 (`api_minor` 2). What that means here:

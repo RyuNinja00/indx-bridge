@@ -4,9 +4,9 @@
 
 Four Box Turtle lanes feed four INDX tools, one lane per tool. INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.2, written against INDX v1.0-beta.12.1 (beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
+Version 0.3.3, written against INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
 
-**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7 and beta.11 (`tests/test_indx_bridge.py`: 136 checks, 157 with INDX's file). Go through the Test Plan before a real print.
+**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1 and beta.15 (`tests/test_indx_bridge.py`: 150 checks, 171 with INDX's file). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -76,7 +76,7 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 - **Lane sync.** Only the lane of the tool on the head is synced to the extruder, with its buffer trimming it. Every other lane is unsynced and idle. A parked tool must never get filament pushed into its gears: INDX stops on that as a misload.
 - **Latch moves.** The INDX extruder motor also drives the latch, so a synced lane would push and pull filament at every lock and unlock. Because the bridge is INDX's tool manager, INDX unsyncs every synced lane around each latch move and syncs it back. This covers every latch move, including those added in beta.6 (the pickup's close out of the dock, the park's latch homing in the dock, the clamp check after lost unlock steps). If INDX does not have the bridge as its manager, the bridge never syncs a lane.
 - **Calibration.** With the tool empty on the head and the lane unsynced, the lane feeds until the buffer's advance switch closes against the still gears, the same thing the ram does in a load. It does this fast, backs off 20 mm and comes in again slowly, then pulls the filament back to the load sensor and saves `dist_hub` (see "dist_hub" under AFC Settings).
-- **Load.** INDX's `LOAD_FILAMENT` is wrapped, so every way of loading works: the INDX page's Load button, `INDX_LOAD`, `INDX_LOAD_ALL`, AFC's Load button, `INDX_BRIDGE_LOAD`. With the empty tool on the head, the lane rams its filament to the tool's gears (the lane's buffer is the sensor), is synced, and INDX's load heats, feeds, primes and shapes the tip with the lane following.
+- **Load.** INDX's `LOAD_FILAMENT` is wrapped (and from beta.15 its inner `_INDX_FIL_LOAD`, which INDX's own loads call), so every way of loading works: the INDX page's Load button, `INDX_LOAD`, `INDX_LOAD_ALL`, AFC's Load button, `INDX_BRIDGE_LOAD`. With the empty tool on the head, the lane rams its filament to the tool's gears (the lane's buffer is the sensor), is synced, and INDX's load heats, feeds, primes and shapes the tip with the lane following.
 - **Unload.** INDX's unload pulls 65 mm out of the tool's gears as a latch move, and INDX unsyncs the lane for latch moves. Left alone, the tool would push 65 mm back into a lane that stands still. The bridge wraps that pull (`_INDX_UNLOAD_PULL`): it runs in parts (`unload_chunk`, 8 mm), the lane taking each part back, then the lane pulls the rest to its load sensor. This works from the INDX page's Unload button too.
 - **The tool on the head changed by hand.** Seating a tool by hand, releasing it, or telling INDX the head is empty (`INDX_SEAT_TOOL_BY_HAND`, `INDX_RELEASE_TOOL_BY_HAND`, `INDX_FORGET_TOOL`, the INDX page's "Head: by hand") moves the sync to the right lane at once. After a stopped park ("T<n> may still be on the head") INDX keeps the tool recorded on the head but not verified: its lane stays unsynced until you have said what is on the head.
 - **Tool changes.** INDX's, unchanged. AFC's `T<n>` and `CHANGE_TOOL LANE=` (the panel's tool buttons too) end in INDX's tool change, through INDX's tool map. INDX's own `CHANGE_TOOL TOOL=n` keeps working although AFC owns that command name.
@@ -86,7 +86,7 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 
 ## Requirements
 
-- **INDX Suite on Kalico** (INDX's `install.sh`, not `--macros-only`), beta.12.1 recommended; beta.11, beta.7, beta.6 and beta.5 work.
+- **INDX Suite on Kalico** (INDX's `install.sh`, not `--macros-only`), beta.15 recommended; beta.12.1, beta.11, beta.7, beta.6 and beta.5 work.
 - **AFC's DEV branch** on current Kalico. AFC main (5ea84ea, August 2026) does not pass the `gcmd` argument that Kalico's `manual_home` now requires, so every AFC homing move fails on current Kalico: loads, unloads, the ram and the calibration all stop with `Error occurred when trying to home to ...`. AFC DEV has the fix. The install check tests for this.
 - **Hardware:** each lane's outlet runs straight to its own tool, with no hub merging lanes, and a buffer per lane between the Box Turtle and the tool. Use 2 mm inside-diameter tube from each buffer to its tool: in a wider tube (3 mm) the tip wanders off-center over a long run and can catch at the tool's inlet, which stops the push short of the gears. Any buffer AFC drives with two switches works (a TurtleNeck, or the N3MI-DG Lane-Buffer that mounts in the Box Turtle's rear skirt). Four buffers are eight switch inputs.
 - **Your INDX working on its own first:** `INDX_SETUP` finished, docks measured, every tool changing correctly with nothing loaded.
@@ -169,7 +169,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.2. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register (`INDX_STATUS` does not list the tool manager). On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.3. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register (`INDX_STATUS` does not list the tool manager). On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -244,7 +244,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.2`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.3`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |

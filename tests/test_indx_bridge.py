@@ -936,7 +936,7 @@ def run_all():
     g.cmd("INDX_BRIDGE_SYNC")
     check("sync: takes it back", b._commands_state() == [])
     g.cmd("INDX_BRIDGE_STATUS")
-    check("status prints", any("INDX Bridge 0.3.2: on" in m for m in g.info), g.info[-1:])
+    check("status prints", any("INDX Bridge %s: on" % indx_bridge.VERSION in m for m in g.info), g.info[-1:])
     check("get_status for macros and the page", b.get_status(0)["enabled"] and b.get_status(0)["sensors"]["0"] == "lane1_prep")
 
     def bad(p2, afc2):
@@ -1339,6 +1339,34 @@ def run_all():
     check("load: refused while printing", r and "while printing" in r, r)
     r = err(lambda: g.cmd("INDX_BRIDGE_LOAD_ALL"))
     check("load all: refused during a print", r and "during a print" in r, r)
+
+    # ---- beta.15: INDX's own loads call _INDX_FIL_LOAD, LOAD_FILAMENT is an alias ----
+    def beta15(p, afc):
+        g, indx = p.gcode, p.indx
+        load = g.register_command("LOAD_FILAMENT", None)          # INDX's load, now under its inner name
+        g.register_command("_INDX_FIL_LOAD", load)
+        g.register_command("LOAD_FILAMENT", lambda c: g.run_script_from_command(
+            ("_INDX_FIL_LOAD " + c.get_raw_command_parameters()).strip()))
+        g.register_command("INDX_LOAD", lambda c: g.run_script_from_command(
+            ("_INDX_FIL_LOAD " + c.get_raw_command_parameters()).strip()))
+    p, afc, api, remap, b = setup(pre=beta15)
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    g.cmd("INDX_LOAD TOOL=1 TYPE=PLA")
+    rams = [l for l in LOG if l.startswith(("ram ", "feed "))]
+    check("beta.15: INDX_LOAD (the page's Load, via _INDX_FIL_LOAD): the lane rams and follows",
+          rams == ["ram lane2 900 buffer kl_synced=False", "feed T1 following=lane2"] and sv.get("t1_material") == "PLA", rams)
+    del LOG[:]
+    g.cmd("LOAD_FILAMENT TOOL=2 TYPE=PETG")
+    rams = [l for l in LOG if l.startswith(("ram ", "feed "))]
+    check("beta.15: LOAD_FILAMENT (alias of _INDX_FIL_LOAD): one ram, not two", rams == ["ram lane3 900 buffer kl_synced=False", "feed T2 following=lane3"], rams)
+    del LOG[:]
+    g.cmd("INDX_BRIDGE_LOAD LANE=lane4")
+    rams = [l for l in LOG if l.startswith(("ram ", "feed "))]
+    check("beta.15: INDX_BRIDGE_LOAD: one ram, the lane follows", rams == ["ram lane4 900 buffer kl_synced=False", "feed T3 following=lane4"], rams)
+    check("beta.15: no 'has no command to wrap' warning, and the wrap reported as in place",
+          not any("to wrap" in w for w in b.warnings) and "_INDX_FIL_LOAD" not in b._commands_state(), (b.warnings, b._commands_state()))
+    p, afc, api, remap, b = setup()
+    check("before beta.15 (no _INDX_FIL_LOAD): no warning about it", not any("_INDX_FIL_LOAD" in w for w in b.warnings), b.warnings)
 
     # ---- load all / unload all ----
     p, afc, api, remap, b = setup()
