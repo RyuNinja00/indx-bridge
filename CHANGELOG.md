@@ -2,6 +2,15 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.4
+
+A second pass over 0.3.3 against INDX v1.0-beta.15.
+
+- **INDX's "a tool change is running" hint is now read by its code.** Beta 15's API 1.3 gives each reason a code. The bridge skips the `changing` code, which is unreliable from inside its own command (Klipper is always busy there), instead of matching INDX's English sentence. Older betas without codes still match the sentence. A reworded sentence would have made the bridge refuse every load.
+- **Test for beta 15's real load order.** `INDX_LOAD` after "Filament is in" and `INDX_LOAD_ALL` now pick up the tool, feed 5 mm cold (`_INDX_LOAD_GRAB`) and move to the purge spot before `_INDX_FIL_LOAD SPOT=0`. The test checks that the bridge rams without a second pickup, so the head stays at the spot and the purge lands there. That was already the behavior; it is now tested. On a lane-fed tool, the 5 mm grab spins on empty gears (harmless, INDX's message about it is just not true there).
+- **Rechecked with no change needed:** the clash check does not see the bridge (its one macro shares no name with an INDX macro). Each other command the bridge wraps (`CHANGE_TOOL`, `INDX_LOAD_FILAMENT`, `_INDX_UNLOAD_PULL`, `INDX_RUNOUT`, `_INDX_REMAP_JOINED`) is still called the same way. On older betas, `INDX_BRIDGE_STATUS` does not report the absent `_INDX_FIL_LOAD`.
+- **Known gap, not new in beta 15:** `INDX_COLD_PULL` on a lane-fed tool. Its pull (`_INDX_COLD_PULL_RUN`, about 75 mm back) goes through `_TC_LATCH_MOVE` with the lane standing still, and the bridge does not follow it or take the lane back afterwards. Until that is handled, do a cold pull with the lane unloaded (`INDX_BRIDGE_UNLOAD`) and the filament fed by hand.
+
 ## 0.3.3
 
 Checked against INDX v1.0-beta.15 (betas 13, 14, 14.1, 14.2 and 15 since 12.1). `check_compat.py` and the tests against beta.15's `indx_remap.py` pass (171 checks). One fix needed:

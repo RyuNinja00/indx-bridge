@@ -1365,6 +1365,26 @@ def run_all():
     check("beta.15: INDX_BRIDGE_LOAD: one ram, the lane follows", rams == ["ram lane4 900 buffer kl_synced=False", "feed T3 following=lane4"], rams)
     check("beta.15: no 'has no command to wrap' warning, and the wrap reported as in place",
           not any("to wrap" in w for w in b.warnings) and "_INDX_FIL_LOAD" not in b._commands_state(), (b.warnings, b._commands_state()))
+    # beta.15's INDX_LOAD (Filament is in) and INDX_LOAD_ALL: INDX picks the
+    # tool up and goes to the purge spot itself, then _INDX_FIL_LOAD SPOT=0:
+    # the bridge must not pick up again (the head would leave the spot)
+    def beta15_spot(p, afc):
+        beta15(p, afc)
+        g = p.gcode
+        def load_pushed(c):
+            t = c.get_int("TOOL")
+            g.run_script_from_command("_INDX_CHANGE_TOOL TOOL=%d" % t)
+            LOG.append("spot T%d" % t)
+            g.run_script_from_command("_INDX_FIL_LOAD TOOL=%d TYPE=PLA SPOT=0" % t)
+        g.register_command("INDX_LOAD", None)
+        g.register_command("INDX_LOAD", load_pushed)
+    p, afc, api, remap, b = setup(pre=beta15_spot)
+    g = p.gcode
+    del LOG[:]
+    g.cmd("INDX_LOAD TOOL=2")
+    seq = [l for l in LOG if l.startswith(("spot", "ram ", "feed ", "run INDX_CHANGE_TOOL"))]
+    check("beta.15: INDX at its purge spot first: the ram follows without a second pickup, the head stays",
+          seq == ["spot T2", "ram lane3 900 buffer kl_synced=False", "feed T2 following=lane3"], seq)
     p, afc, api, remap, b = setup()
     check("before beta.15 (no _INDX_FIL_LOAD): no warning about it", not any("_INDX_FIL_LOAD" in w for w in b.warnings), b.warnings)
 
@@ -1414,6 +1434,17 @@ def run_all():
     g.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
     check("load: 'A tool change is running' is not trusted from inside the bridge's own command (Klipper is busy with it)",
           "feed T0 following=lane1" in LOG, [l for l in LOG if l.startswith("feed")])
+    # API 1.3 (beta.15): reasons carry a code; "changing" is skipped by code,
+    # whatever its wording
+    api.extra = {"api_minor": 3, "screen": {"actions": {"load": {"allowed": False, "code": "changing",
+                 "why": "Reworded: a change runs.", "per_tool": True, "tools": {}}}}}
+    del LOG[:]
+    g.cmd("INDX_BRIDGE_LOAD LANE=lane2 TYPE=PLA")
+    check("API 1.3: code 'changing' is skipped by its code, not its text", "feed T1 following=lane2" in LOG, LOG[-3:])
+    api.extra = {"api_minor": 3, "screen": {"actions": {"load": {"allowed": True, "per_tool": True,
+                 "tools": {"2": {"allowed": False, "code": "dock_unmeasured", "why": "The T2 dock is not measured yet."}}}}}}
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD LANE=lane3 TYPE=PLA"))
+    check("API 1.3: another code still refuses, with INDX's reason", r and "not measured" in r, r)
     p, afc, api, remap, b = setup()
     g, sv = p.gcode, p.objects["save_variables"].allVariables
     hints(api, load_tools={1: "The T1 dock is not measured yet."}, minor=1)

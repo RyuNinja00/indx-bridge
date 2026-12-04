@@ -4,9 +4,9 @@
 
 Four Box Turtle lanes feed four INDX tools, one lane per tool. INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.3, written against INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
+Version 0.3.4, written against INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
 
-**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1 and beta.15 (`tests/test_indx_bridge.py`: 150 checks, 171 with INDX's file). Go through the Test Plan before a real print.
+**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1 and beta.15 (`tests/test_indx_bridge.py`: 154 checks, 175 with INDX's file). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -244,7 +244,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.3`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.4`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |
