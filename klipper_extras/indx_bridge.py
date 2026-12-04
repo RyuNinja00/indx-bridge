@@ -19,8 +19,9 @@
 #                 registers with INDX as its tool manager ([indx_extension
 #                 indx_bridge], macros/indx_bridge.cfg), and INDX then unsyncs every
 #                 synced lane around each latch move and syncs it back.
-#   load          LOAD_FILAMENT (INDX's own: the INDX page's Load, INDX_LOAD,
-#                 INDX_LOAD_ALL, the setup's filament step) is wrapped: with
+#   load          LOAD_FILAMENT, and from beta.15 its inner _INDX_FIL_LOAD
+#                 (INDX's own: the INDX page's Load, INDX_LOAD, INDX_LOAD_ALL,
+#                 the setup's filament step, the menu) are wrapped: with
 #                 the empty tool on the head, the lane first rams its filament
 #                 to the tool's gears (its buffer is the sensor, AFC's
 #                 pin_tool_start: buffer), is synced, and INDX's load runs.
@@ -62,7 +63,10 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
+# INDX commands the bridge wraps only where that INDX has them (no warning
+# when missing): _INDX_FIL_LOAD came with beta.15
+OPTIONAL_WRAPS = ("_INDX_FIL_LOAD",)
 EMPTY = ("", "NONE", "None", "none", None)
 DEFAULTS = {"ram_relief": 0.0, "unload_chunk": 8.0, "prime_test": False, "print_check": "warn",
             "load_type": "none", "spool_join": True}
@@ -425,16 +429,22 @@ class IndxBridge:
                 # AFC owns CHANGE_TOOL (LANE=): INDX's public form, TOOL=, still works
                 ("CHANGE_TOOL", self._cmd_change_tool, "Change to TOOL=n (INDX), or AFC's CHANGE_TOOL LANE=<lane>: both end in INDX's tool change"),
                 ("LOAD_FILAMENT", self._cmd_load_filament, "INDX's LOAD_FILAMENT; with a lane feeding TOOL=: the lane rams its filament to the gears first and follows the load (INDX Bridge). RAM=0 skips the ram, RAM=1 forces it"),
+                # beta.15: INDX's own loads (INDX_LOAD, INDX_LOAD_ALL, the
+                # setup's load, the cold pull, the LCD menu) call this inner
+                # macro, no longer LOAD_FILAMENT, which is a thin alias of it
+                # now. Wrapped the same way; inside the LOAD_FILAMENT wrapper
+                # (in_load) it passes straight through, so there is one ram.
+                ("_INDX_FIL_LOAD", self._cmd_load_filament, "Inner - LOAD_FILAMENT's load under INDX's own name (INDX_LOAD, INDX_LOAD_ALL, the menu); with a lane feeding TOOL=: the lane rams to the gears first and follows the load (INDX Bridge)"),
                 ("INDX_LOAD_FILAMENT", self._cmd_indx_load_filament, "INDX's feed to the melt zone and prime; in a bridge load the lane is synced to the extruder right before it (INDX Bridge)"),
                 ("_INDX_UNLOAD_PULL", self._cmd_unload_pull, "Inner - INDX_UNLOAD's pull out of the gears; with a lane feeding the tool: in parts, the lane taking each back (INDX Bridge)"),
                 ("INDX_RUNOUT", self._cmd_indx_runout, "A spool ran out in DOCK=<n> (PRESENT=1: loaded again): INDX's spool join, or a pause without a partner. Runs after this command (INDX Bridge: the stock one waits on its own G-code lock)"),
                 ("_INDX_REMAP_JOINED", self._cmd_joined, "Inner - a spool join's change is back at the print point (INDX Bridge: a queued join starts after this command)")):
             if name in ("INDX_RUNOUT", "_INDX_REMAP_JOINED") and (self.remap is None or self._remap_fixed()):
                 continue
-            if not self._wrap_cmd(name, fn, desc):
+            if not self._wrap_cmd(name, fn, desc) and name not in OPTIONAL_WRAPS:
                 missing.append(name)
         for name in missing:
-            self._warn("INDX has no %s command to wrap: this bridge was written for beta.11, check for an update (INDX_BRIDGE_STATUS)" % name)
+            self._warn("INDX has no %s command to wrap: this bridge was written for beta.15, check for an update (INDX_BRIDGE_STATUS)" % name)
 
     def _cmd_change_tool(self, gcmd, prev):
         p = gcmd.get_command_parameters()
