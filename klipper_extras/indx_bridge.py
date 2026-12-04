@@ -63,7 +63,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD",)
@@ -537,17 +537,19 @@ class IndxBridge:
                 return None
             whys = []
             if a.get("allowed") is False:
-                whys.append(a.get("why"))
+                whys.append((a.get("code"), a.get("why")))
             t = (a.get("tools") or {}).get(str(d)) or {}
             if t.get("allowed") is False:
-                whys.append(t.get("why"))
+                whys.append((t.get("code"), t.get("why")))
         except Exception:
             logging.exception("INDX Bridge: indx_api screen actions")
             return None
-        for w in whys:
+        for code, w in whys:
             w = str(w or "INDX gives no reason.")
-            if not w.startswith("A tool change is running"):
-                return w
+            # API 1.3 (beta.15) names the reason by code; before it, its text
+            if code == "changing" or (code is None and w.startswith("A tool change is running")):
+                continue
+            return w
         return None
 
     def _check_indx(self, action, d, gcmd=None):
