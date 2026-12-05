@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # INDX Bridge: does this printer's INDX, AFC and Kalico still have the
 # names the bridge uses? Reads source files only; changes nothing.
-#   python3 tools/check_compat.py [--klipper ~/klipper] [--config ~/printer_data/config]
+#   python3 tools/check_compat.py [--klipper <Kalico folder>] [--config ~/printer_data/config]
+#   (without --klipper it finds Kalico as install.sh does)
 # Run it after every INDX, AFC or Kalico update, before printing.
 import argparse
 import glob
@@ -9,10 +10,33 @@ import os
 import re
 import sys
 
-p = argparse.ArgumentParser()
-p.add_argument("--klipper", default=os.path.expanduser("~/klipper"))
-p.add_argument("--config", default=os.path.expanduser("~/printer_data/config"))
+def find_klipper():
+    """The Klipper/Kalico folder, found as install.sh finds it: the running
+    klipper (or kalico) service's folder, then ~/klipper, ~/kalico,
+    ~/kalico-*. ~/klipper when none is found (the check then says what is
+    missing there)."""
+    import subprocess
+    for svc in ("klipper", "kalico"):
+        try:
+            d = subprocess.run(["systemctl", "show", "-p", "WorkingDirectory", "--value", svc],
+                               capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            d = ""
+        if d and os.path.isdir(os.path.join(d, "klippy")):
+            return d
+    home = os.path.expanduser("~")
+    for d in [os.path.join(home, "klipper"), os.path.join(home, "kalico")] + sorted(glob.glob(os.path.join(home, "kalico-*"))):
+        if os.path.isdir(os.path.join(d, "klippy")):
+            return d
+    return os.path.join(home, "klipper")
+
+
+p = argparse.ArgumentParser(description="Check the installed INDX, AFC and Kalico for every name the INDX Bridge uses.")
+p.add_argument("--klipper", default=None, help="the Klipper/Kalico folder (default: found as install.sh finds it)")
+p.add_argument("--config", default=os.path.expanduser("~/printer_data/config"), help="the printer's config folder")
 a = p.parse_args()
+if a.klipper is None:
+    a.klipper = find_klipper()
 bad = warn = 0
 
 

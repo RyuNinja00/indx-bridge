@@ -1,8 +1,8 @@
 # INDX Bridge (unofficial): Box Turtle Feeding INDX Tools
 
-*Not made or supported by Bondtech or the AFC (Armored Turtle) project.*
+*Not made or supported by Bondtech or the AFC project (Armored Turtle).*
 
-A Klipper (Kalico) extension that lets an [AFC](https://github.com/ArmoredTurtle/AFC-Klipper-Add-On) Box Turtle feed Bondtech's INDX toolchanger, one lane per tool. INDX keeps doing every tool change, load and unload; AFC drives the lanes, with a buffer per lane keeping each lane in step with its tool's extruder.
+A Klipper (Kalico) extension that lets an [AFC](https://github.com/AFCProject/AFC-Klipper-Add-On) Box Turtle feed Bondtech's INDX toolchanger, one lane per tool. INDX keeps doing every tool change, load and unload; AFC drives the lanes, with a buffer per lane keeping each lane in step with its tool's extruder.
 
 - Assisted loading and unloading from the Box Turtle, from INDX's buttons or AFC's
 - `INDX_BRIDGE_CALIBRATE`: measures each lane's path to its tool's gears and saves `dist_hub`
@@ -10,45 +10,48 @@ A Klipper (Kalico) extension that lets an [AFC](https://github.com/ArmoredTurtle
 - INDX's spool join hears the Box Turtle's sensors
 - An install check (`tools/check_compat.py`) to run after any INDX, AFC or Kalico update
 
-**Status:** 0.3.6. Tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). It has also been run on my voron 2.4 with 4 tools without issue; go through the test plan in the guide before trusting it on your printer.
+**Status:** 0.3.7, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
 
 ## Requirements
 
--  IMPORTANT:  You will need a advancing and trailing buffer system per lane (like the turtle-neck buffer).  This addon is NOT for using a stock box-turtle with a hub that feeds 4 box turtle lanes to one filament path.  It is designed with a separate buffer system per lane, with one lane feeding one tool. I used this design: https://github.com/N3MI-DG/Lane-Buffer
-  
--  INDX Suite on Kalico (INDX's full install): the public beta (`suite-beta` branch) recommended; closed beta.15 and older work
-- AFC on its **DEV** branch (AFC main fails every homing move on current Kalico)
-- One buffer per lane, each lane's tube going straight to its own tool (no hub)
+- **A buffer per lane, and one lane per tool.** Each lane needs its own buffer with an advance and a trailing switch (a TurtleNeck, or the [N3MI-DG Lane-Buffer](https://github.com/N3MI-DG/Lane-Buffer), which is what I use), and its own tube straight to its own tool. This is **not** for a stock Box Turtle with a hub that merges four lanes into one filament path.
+- **INDX Suite on Kalico** (INDX's full install, not `--macros-only`): the public beta (`suite-beta` branch) is recommended; the closed betas beta.15 and older work.
+- **AFC on its DEV branch.** AFC main fails every homing move on current Kalico.
 
 ## Install
 
-On the printer:
+Read [the guide](docs/indx-bridge.md) first. Its install steps 1 to 5 (INDX, AFC on DEV, the buffers and the AFC settings) come before the bridge: the installer stops if INDX or AFC is not there. Then, on the printer:
 
 ```sh
 git clone https://github.com/RyuNinja00/indx-bridge ~/indx-bridge
 bash ~/indx-bridge/install.sh
 ```
 
-Then follow **[the guide](docs/indx-bridge.md)**: AFC settings, `[indx_bridge]` in `printer.cfg`, calibration and the test plan. Install step 6 onward covers the bridge itself.
+and carry on with the guide from install step 8 (`[indx_bridge]` in `printer.cfg`, calibration and the test plan).
 
 ## Update
+
+Read the new version's entry in [CHANGELOG.md](CHANGELOG.md) first, then:
 
 ```sh
 cd ~/indx-bridge && git pull && bash install.sh
 sudo systemctl restart klipper
 ```
 
-Read the new version's entry in [CHANGELOG.md](CHANGELOG.md) first.
-
 ## Files
 
 | Path | What it is |
 | --- | --- |
-| `klipper_extras/indx_bridge.py` | The bridge (linked into Kalico's `klippy/extras` by the installer) |
-| `macros/indx_bridge.cfg` | Its macros and INDX settings card (linked into INDX's `ext` folder) |
+| `klipper_extras/indx_bridge.py` | The bridge (linked next to INDX's modules by the installer: Kalico's `klippy/plugins`, or `klippy/extras`) |
+| `macros/indx_bridge.cfg` | Its registration with INDX and its settings card (linked into INDX's `indx/ext` folder) |
 | `install.sh` | Installs, re-installs (`bash install.sh`) or removes (`bash install.sh remove`) |
 | `tools/check_compat.py` | Checks the installed INDX, AFC and Kalico for everything the bridge relies on |
 | `tests/test_indx_bridge.py` | Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` |
 | `docs/indx-bridge.md` | The guide: design, install, settings, commands, test plan |
 | `CHANGELOG.md` | What changed in each version, and what to do after updating |
+| `HANDOFF.md` | Notes for whoever works on the bridge next: state, how to check a new INDX beta |
 | `docs/spool-join-review.md`, `patches/` | Notes and a patch on INDX beta.5/beta.6 spool join bugs, fixed in beta.7 |
+
+## License
+
+GNU GPLv3, like Klipper, Kalico, AFC and INDX: see [LICENSE](LICENSE).
