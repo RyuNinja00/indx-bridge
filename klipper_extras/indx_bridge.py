@@ -63,7 +63,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")

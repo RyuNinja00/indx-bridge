@@ -2,6 +2,17 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.6
+
+Checked against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, commit bf0e4f4, 4 December 2026), the public successor of the closed betas. No change to what the bridge does; it works with the public beta as it is.
+
+- **Checked and fine:** `check_compat.py` and the tests against the suite's `indx_remap.py` pass (183 checks). Extension API is still 1.3 (`api_minor` 3), and every INDX event the bridge listens to is still sent. Every command it wraps is still there and called the same way: `LOAD_FILAMENT` (alias), `_INDX_FIL_LOAD` (from `INDX_LOAD`, `INDX_LOAD_ALL`, the menu and the setup), `INDX_LOAD_FILAMENT`, `_INDX_UNLOAD_PULL`, `_INDX_COLD_PULL_RUN` and `_TC_LATCH_MOVE`. INDX still steps aside for the bridge's `M104`/`M109` (`owns_temp_commands`) and Spoolman (`spoolman_link: off`), and leaves `CHANGE_TOOL` to AFC. The suite's installer puts INDX's modules in Kalico's `klippy/plugins/`, which the bridge's installer already follows. Its new step that relinks extensions in `indx/ext/` only touches links into INDX's own `extensions/` folder, so the bridge's link is left alone.
+- **Fixed: the version INDX shows for the bridge.** INDX reads it from the `version:` line in `macros/indx_bridge.cfg`, which had said `0.3.2` since 0.3.2. So `INDX_TOOL_MANAGER`, `INDX_STATUS` and the suite's support log named 0.3.2 whatever was installed, and the guide's "check the version after an update" step looked like a failed update. It now says 0.3.6, and a test keeps it equal to the module's `VERSION` (0.3.5 fails it).
+- **Still in the public beta (INDX, not the bridge):** `_INDX_COLD_PULL_RUN` still writes `F2400` / `F900` without `=` (see 0.3.5).
+- **New in the suite, to watch on the printer:** the clog watch reads the load cell while extruding and knows nothing about a lane pushing from behind. Its default is `warn`, so at worst you get false warnings, not pauses.
+
+To move from the closed beta to the public suite, follow Bondtech's `docs/beta-install.md` ("Coming From the Closed Beta"), then `cd ~/indx-bridge && git pull && bash install.sh`, restart the Klipper and Moonraker services, and check that `INDX_TOOL_MANAGER` names `indx_bridge 0.3.6`.
+
 ## 0.3.5
 
 - **Cold pull on a lane-fed tool: the lane follows the pull.** INDX's cold pull (`_INDX_COLD_PULL_RUN`) pulls about 75 mm back as latch moves, and INDX unsyncs the lane for them. The tool pushed that filament back into a lane standing still. The bridge now wraps `_INDX_COLD_PULL_RUN` and, only inside it, `_TC_LATCH_MOVE`: each move back runs in parts (`unload_chunk`) with the lane following, as the unload does. Every other latch move passes straight on. The lane is not taken home afterwards, so a wide plug does not have to travel the tube. The console says where the plug is and how to bring it back (`INDX_BRIDGE_UNLOAD`). The unload's chunked pull is now one helper shared by both.
