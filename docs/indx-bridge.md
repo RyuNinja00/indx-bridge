@@ -4,9 +4,9 @@
 
 Four Box Turtle lanes feed four INDX tools, one lane per tool. INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.5, written against INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
+Version 0.3.6, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
 
-**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1 and beta.15 (`tests/test_indx_bridge.py`: 160 checks, 181 with INDX's file). Go through the Test Plan before a real print.
+**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py`: 162 checks, 183 with INDX's file). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -87,7 +87,7 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 
 ## Requirements
 
-- **INDX Suite on Kalico** (INDX's `install.sh`, not `--macros-only`), beta.15 recommended; beta.12.1, beta.11, beta.7, beta.6 and beta.5 work.
+- **INDX Suite on Kalico** (INDX's `install.sh`, not `--macros-only`). The public beta (`git clone -b suite-beta https://github.com/BondtechAB/INDX.git ~/INDX-Suite`, then `bash ~/INDX-Suite/install.sh`) is recommended; the closed betas beta.15, beta.12.1, beta.11, beta.7, beta.6 and beta.5 work.
 - **AFC's DEV branch** on current Kalico. AFC main (5ea84ea, August 2026) does not pass the `gcmd` argument that Kalico's `manual_home` now requires, so every AFC homing move fails on current Kalico: loads, unloads, the ram and the calibration all stop with `Error occurred when trying to home to ...`. AFC DEV has the fix. The install check tests for this.
 - **Hardware:** each lane's outlet runs straight to its own tool, with no hub merging lanes, and a buffer per lane between the Box Turtle and the tool. Use 2 mm inside-diameter tube from each buffer to its tool: in a wider tube (3 mm) the tip wanders off-center over a long run and can catch at the tool's inlet, which stops the push short of the gears. Any buffer AFC drives with two switches works (a TurtleNeck, or the N3MI-DG Lane-Buffer that mounts in the Box Turtle's rear skirt). Four buffers are eight switch inputs.
 - **Your INDX working on its own first:** `INDX_SETUP` finished, docks measured, every tool changing correctly with nothing loaded.
@@ -170,7 +170,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.3. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register (`INDX_STATUS` does not list the tool manager). On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.6. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register (`INDX_STATUS` does not list the tool manager). On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -245,7 +245,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.5`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.6`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |

@@ -10,13 +10,13 @@ A Klipper (Kalico) extension that lets an [AFC](https://github.com/ArmoredTurtle
 - INDX's spool join hears the Box Turtle's sensors
 - An install check (`tools/check_compat.py`) to run after any INDX, AFC or Kalico update
 
-**Status:** 0.3.5. Tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15). It has also been run on my voron 2.4 with 4 tools without issue; go through the test plan in the guide before trusting it on your printer.
+**Status:** 0.3.6. Tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). It has also been run on my voron 2.4 with 4 tools without issue; go through the test plan in the guide before trusting it on your printer.
 
 ## Requirements
 
 -  IMPORTANT:  You will need a advancing and trailing buffer system per lane (like the turtle-neck buffer).  This addon is NOT for using a stock box-turtle with a hub that feeds 4 box turtle lanes to one filament path.  It is designed with a separate buffer system per lane, with one lane feeding one tool. I used this design: https://github.com/N3MI-DG/Lane-Buffer
   
--  INDX Suite on Kalico (INDX's full install), v1.0-beta.15 recommended
+-  INDX Suite on Kalico (INDX's full install): the public beta (`suite-beta` branch) recommended; closed beta.15 and older work
 - AFC on its **DEV** branch (AFC main fails every homing move on current Kalico)
 - One buffer per lane, each lane's tube going straight to its own tool (no hub)
 

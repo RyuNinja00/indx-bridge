@@ -1770,6 +1770,26 @@ def spool_join(remap_cls, tag):
 run_all()
 spool_join(Remap, "")
 
+
+def version_strings():
+    """The version INDX reports for the bridge (INDX_TOOL_MANAGER, INDX_STATUS,
+    INDX Suite's support log) comes from the version: line of
+    macros/indx_bridge.cfg, not from the module. The guide tells you to check
+    it after an update, so it has to be the module's VERSION."""
+    import re
+    root = os.path.join(HERE, "..")
+    cfg = open(os.path.join(root, "macros", "indx_bridge.cfg"), encoding="utf-8").read()
+    m = re.search(r"^\[indx_extension indx_bridge\][^\[]*?^version:\s*(\S+)", cfg, re.M | re.S)
+    check("the version INDX reports ([indx_extension] version:) is the module's VERSION",
+          m is not None and m.group(1) == indx_bridge.VERSION, (m.group(1) if m else None, indx_bridge.VERSION))
+    guide = open(os.path.join(root, "docs", "indx-bridge.md"), encoding="utf-8").read()
+    named = set(re.findall(r"indx_bridge (\d+\.\d+\.\d+)", guide))
+    check("the guide's INDX_TOOL_MANAGER answers name the module's VERSION",
+          named == {indx_bridge.VERSION}, (sorted(named), indx_bridge.VERSION))
+
+
+version_strings()
+
 # ---- the same against INDX's real indx_remap.py ----------------------------
 real = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("INDX_REMAP_PY", "")
 if real:
