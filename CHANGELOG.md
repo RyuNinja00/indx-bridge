@@ -2,6 +2,18 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.7
+
+A review of the code and every document for the public release. No change to what the bridge does on the printer.
+
+- **The install check finds Kalico by itself.** `check_compat.py` without `--klipper` used to look only in `~/klipper`, so the guide's "after an update, run the check" command failed on every line on a printer whose Kalico is in `~/kalico`. It now finds Kalico as `install.sh` does (the running `klipper` service's folder, then `~/klipper`, `~/kalico`, `~/kalico-*`). Run against today's Kalico (d13618c), AFC DEV (bc914b1) and the INDX Suite public beta, every line passes.
+- **The zip install in the guide could not work.** It used an `indx-bridge.zip` that was never published; GitHub's own zip is `indx-bridge-main.zip` and unpacks to `indx-bridge-main`. The guide now gives the commands for that zip, for installing and for updating.
+- **The README's install order** had you run the installer before setting up INDX, AFC and the buffers, which the installer refuses, and then skip the AFC settings. It now says to do guide steps 1 to 5 first.
+- **The guide contradicted itself on cold pulls:** Known Limits still said `INDX_COLD_PULL` is not lane-aware, which 0.3.5 changed. Removed; the list of wrapped commands now includes `_INDX_FIL_LOAD`, `_INDX_COLD_PULL_RUN` and `_TC_LATCH_MOVE`.
+- **Updated for the INDX Suite:** `INDX_STATUS` does list the tool manager now, `INDX_RELEASE_TOOL_BY_HAND` asks first (test plan step 8), and the INDX page's Extensions tab names each extension's version.
+- **Smaller fixes:** "Going back to the previous version" says how to come back to the newest; Removing the Bridge says what happens to the AFC settings; the README's requirements are no longer listed twice; links point to AFC's new home (AFCProject); the module's header names the cold pull and `INDX_BRIDGE_CALIBRATE`.
+- **License:** the code has always said GPLv3 (like Klipper, Kalico, AFC and INDX), but the repository had no license file, so it was not clear anyone could use it. `LICENSE` now has the GPLv3 text.
+
 ## 0.3.6
 
 Checked against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, commit bf0e4f4, 4 December 2026), the public successor of the closed betas. No change to what the bridge does; it works with the public beta as it is.

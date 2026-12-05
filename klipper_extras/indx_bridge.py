@@ -6,8 +6,9 @@
 # This file may be distributed under the terms of the GNU GPLv3 license,
 # like Klipper, Kalico, AFC and INDX.
 #
-# Written against INDX v1.0-beta.12.1 (beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV
-# 1e400e2 (2026-11) and current Kalico. tools/check_compat.py checks an install.
+# Written against the INDX Suite public beta (suite-beta) and INDX v1.0-beta.15
+# (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (2026-11/12)
+# and current Kalico. tools/check_compat.py checks an install.
 #
 # INDX does every tool change, load and unload. AFC drives the lanes:
 #
@@ -32,6 +33,9 @@
 #                 be pushed back into a lane that stands still. _INDX_UNLOAD_PULL
 #                 is wrapped: the pull runs in parts, the lane taking each part
 #                 back, then the lane pulls the rest to its load sensor.
+#   cold pull     INDX_COLD_PULL's pull back (_INDX_COLD_PULL_RUN, latch
+#                 moves through _TC_LATCH_MOVE) runs in the same parts with
+#                 the lane following; the lane is not taken home after.
 #   tool changes  INDX's. AFC's CHANGE_TOOL / T<n>, TOOL_LOAD, TOOL_UNLOAD and
 #                 LANE_UNLOAD (the Mainsail/Fluidd AFC panel too) are
 #                 redirected, so AFC's single-extruder MMU sequences never run.
@@ -53,17 +57,17 @@
 #                                       # ("-" for a dock no lane feeds)
 #
 # Settings: [gcode_macro _INDX_BRIDGE] (macros/indx_bridge.cfg), on the INDX page
-# under Settings, or INDX_SETTING MACRO=_INDX_BRIDGE VAR=<name> VALUE=<value>.
+# under More, Settings, Extensions, or INDX_SETTING MACRO=_INDX_BRIDGE VAR=<name> VALUE=<value>.
 #
-# Commands: INDX_BRIDGE_STATUS, INDX_BRIDGE_LOAD, INDX_BRIDGE_UNLOAD, INDX_BRIDGE_LOAD_ALL,
-# INDX_BRIDGE_UNLOAD_ALL, INDX_BRIDGE_SYNC.
+# Commands: INDX_BRIDGE_STATUS, INDX_BRIDGE_CALIBRATE, INDX_BRIDGE_LOAD, INDX_BRIDGE_UNLOAD,
+# INDX_BRIDGE_LOAD_ALL, INDX_BRIDGE_UNLOAD_ALL, INDX_BRIDGE_SYNC.
 
 import inspect
 import logging
 import math
 import sys
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")

@@ -2,12 +2,14 @@
 
 Where the bridge stands, for the next session.
 
-## Current state (0.3.6, 2026-12-04)
+## Current state (0.3.7, 2026-12-04)
 
 - Checked against the INDX Suite public beta (`suite-beta` branch of BondtechAB/INDX, commit bf0e4f4), which replaces the closed beta zips. Still API 1.3; no bridge behavior changed.
 - Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]`. 162 checks alone, 183 with the suite's `indx_remap.py`.
 - Install check against the suite: copy its `klipper_extras/*.py` into `<dir>/klippy/extras/` and its `macros/*.cfg` into `<dir2>/indx/`, then `python3 tools/check_compat.py --klipper <dir> --config <dir2>`. All INDX lines pass; AFC and Kalico lines need a real install.
 - 0.3.6 fixed the `version:` INDX reports (was stuck at 0.3.2); a test keeps it equal to `VERSION`.
+- 0.3.7: review for the public release (docs, install check finds Kalico itself, LICENSE). `check_compat.py` passed in full against real Kalico d13618c + AFC DEV bc914b1 + the suite: build a folder with Kalico's `klippy/`, AFC's `extras/*.py` in `klippy/extras/` and INDX's `klipper_extras/*.py` in `klippy/plugins/`.
+- The repository is public. Keep the version in three places in step (`VERSION`, `macros/indx_bridge.cfg` `version:`, the guide's `indx_bridge x.y.z`); the tests check it.
 
 ## Public suite: things to watch
 

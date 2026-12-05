@@ -1,12 +1,12 @@
 # INDX Bridge (unofficial): a Box Turtle Feeding INDX Tools
 
-*Not made or supported by Bondtech or the AFC (Armored Turtle) project.*
+*Not made or supported by Bondtech or the AFC project (Armored Turtle).*
 
-Four Box Turtle lanes feed four INDX tools, one lane per tool. INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
+Box Turtle lanes feed INDX tools, one lane per tool (four of each in this guide's examples). INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.6, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (1e400e2, November 2026) and current Kalico.
+Version 0.3.7, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (bc914b1, December 2026; 1e400e2 from November works too) and current Kalico.
 
-**Early testing on a printer** (one Voron 2.4 with a 4-lane Box Turtle; fixes from it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py`: 162 checks, 183 with INDX's file). Go through the Test Plan before a real print.
+**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py`: 162 checks, 183 with INDX's file). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -31,7 +31,7 @@ Version 0.3.6, written against the INDX Suite public beta (the `suite-beta` bran
 | Job | Done by |
 | --- | --- |
 | `T<n>`, tool changes, the tool map, `INDX_PRINT_START` | INDX |
-| Heating (`M104`/`M109`, through INDX's heat rules) | INDX |
+| Heating (`M104`/`M109`) | INDX's heat rules (the bridge puts them back over AFC's) |
 | Loading and unloading a tool (heat, feed, prime, tip shaping) | INDX, with the lane following |
 | Getting filament from the spool to the tool's gears, and back | AFC's lane motor, started by the bridge |
 | Keeping the lane in step with the extruder while printing | AFC's buffer, on the lane of the tool on the head |
@@ -78,7 +78,7 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 - **Calibration.** With the tool empty on the head and the lane unsynced, the lane feeds until the buffer's advance switch closes against the still gears, the same thing the ram does in a load. It does this fast, backs off 20 mm and comes in again slowly, then pulls the filament back to the load sensor and saves `dist_hub` (see "dist_hub" under AFC Settings).
 - **Load.** INDX's `LOAD_FILAMENT` is wrapped (and from beta.15 its inner `_INDX_FIL_LOAD`, which INDX's own loads call), so every way of loading works: the INDX page's Load button, `INDX_LOAD`, `INDX_LOAD_ALL`, AFC's Load button, `INDX_BRIDGE_LOAD`. With the empty tool on the head, the lane rams its filament to the tool's gears (the lane's buffer is the sensor), is synced, and INDX's load heats, feeds, primes and shapes the tip with the lane following.
 - **Unload.** INDX's unload pulls 65 mm out of the tool's gears as a latch move, and INDX unsyncs the lane for latch moves. Left alone, the tool would push 65 mm back into a lane that stands still. The bridge wraps that pull (`_INDX_UNLOAD_PULL`): it runs in parts (`unload_chunk`, 8 mm), the lane taking each part back, then the lane pulls the rest to its load sensor. This works from the INDX page's Unload button too.
-- **Cold pull.** `INDX_COLD_PULL` on a lane-fed tool loads like any load (the lane rams). Its pull back (about 75 mm, as latch moves) runs in the same parts with the lane following. The lane is not taken home after: the plug stays in the tube above the tool. Take the tube off the tool to look at it, or run `INDX_BRIDGE_UNLOAD LANE=<lane>` to bring it back to the lane (a wide plug may catch in the tube or hub).
+- **Cold pull.** `INDX_COLD_PULL` on a lane-fed tool loads like any load (the lane rams). Its pull back (about 75 mm, as latch moves) runs in the same parts with the lane following. The lane is not taken home after: the plug stays in the tube above the tool. Take the tube off the tool to look at it, or run `INDX_BRIDGE_UNLOAD LANE=<lane>` to bring it back to the lane (a wide plug may catch in the tube or the buffer).
 - **The tool on the head changed by hand.** Seating a tool by hand, releasing it, or telling INDX the head is empty (`INDX_SEAT_TOOL_BY_HAND`, `INDX_RELEASE_TOOL_BY_HAND`, `INDX_FORGET_TOOL`, the INDX page's "Head: by hand") moves the sync to the right lane at once. After a stopped park ("T<n> may still be on the head") INDX keeps the tool recorded on the head but not verified: its lane stays unsynced until you have said what is on the head.
 - **Tool changes.** INDX's, unchanged. AFC's `T<n>` and `CHANGE_TOOL LANE=` (the panel's tool buttons too) end in INDX's tool change, through INDX's tool map. INDX's own `CHANGE_TOOL TOOL=n` keeps working although AFC owns that command name.
 - **PAUSE and RESUME.** About 2 s after start, AFC wraps both: a Z hop on pause, and on resume a restore of the position and G-code offsets it saved. On INDX those jobs belong to INDX (the pause park, the way back, per-tool offsets), and INDX's own internal pauses would leave AFC's saved values stale. The bridge keeps AFC's wrappers for their bookkeeping and takes their moves out.
@@ -104,7 +104,7 @@ cp -a ~/printer_data/config ~/printer_data/config.before-indx-bridge
 
 **2. Install and check INDX first.** The INDX Suite full install (see Requirements). Make sure INDX changes every tool correctly before going further.
 
-**3. Install AFC** with its own installer if it is not there yet, on its DEV branch (see Requirements), and set up the Box Turtle as a unit. To move an installed AFC to DEV (its repository folder is usually `~/AFC-Klipper-Add-On`):
+**3. Install AFC** with its own installer if it is not there yet, on its DEV branch (see Requirements), and set up the Box Turtle as a unit. To move an installed AFC to DEV, unload every lane first (AFC asks for that before any update), then (its repository folder is usually `~/AFC-Klipper-Add-On`):
 
 ```sh
 cd ~/AFC-Klipper-Add-On
@@ -131,17 +131,19 @@ How AFC uses the switches: it does not hold the slide in the middle. It runs the
 
 **6. Get the bridge onto the printer**, into `~/indx-bridge`. Keep that folder: Klipper loads the bridge from it. Either way works:
 
-- **From GitHub** (easiest to update later), on the printer:
+- **With git** (easiest to update later), on the printer:
 
   ```sh
   git clone https://github.com/RyuNinja00/indx-bridge ~/indx-bridge
   ```
 
-- **From the zip:** put `indx-bridge.zip` in your home folder on the printer (for example `scp indx-bridge.zip pi@<printer>:~/` from your computer), then on the printer:
+- **From GitHub's zip:** on the repository page, Code, Download ZIP gives `indx-bridge-main.zip`. Copy it to your home folder on the printer (for example `scp indx-bridge-main.zip pi@<printer>:~/` from your computer), then on the printer:
 
   ```sh
-  cd ~ && unzip -o indx-bridge.zip
+  cd ~ && unzip -q -o indx-bridge-main.zip && rm -rf ~/indx-bridge && mv indx-bridge-main indx-bridge
   ```
+
+  The zip unpacks to `indx-bridge-main`; the last two commands give it the name the installer and Klipper expect.
 
 **7. Run the installer.**
 
@@ -149,9 +151,9 @@ How AFC uses the switches: it does not hold the slide in the middle. It runs the
 bash ~/indx-bridge/install.sh
 ```
 
-It finds Kalico the way INDX's installer does (the running service, then `~/klipper`, `~/kalico`), links `indx_bridge.py` next to INDX's modules and `indx_bridge.cfg` into `~/printer_data/config/indx/ext/`, then runs the install check. It stops with a message if INDX, INDX's extension folder or AFC is missing. If it cannot find Kalico: `KLIPPER_DIR=~/<kalico folder> bash ~/indx-bridge/install.sh`.
+It finds Kalico much as INDX's installer does (the running `klipper` service's folder, then `~/klipper`, `~/kalico`, `~/kalico-*`), links `indx_bridge.py` next to INDX's modules (Kalico's `klippy/plugins`, or `klippy/extras`) and `indx_bridge.cfg` into `~/printer_data/config/indx/ext/`, then runs the install check. It stops with a message if INDX, INDX's extension folder or AFC is missing. If it cannot find Kalico: `KLIPPER_DIR=~/<kalico folder> bash ~/indx-bridge/install.sh`.
 
-The check prints `ok` or `FAIL` per item. A FAIL on an INDX or AFC name means that version is not supported yet: stop here.
+The check prints `ok`, `warn` or `FAIL` per item, and `note` lines that need nothing from you. A FAIL on an INDX or AFC name means that version is not supported yet: stop here. If you run the check by itself later, a `warn` that `indx_bridge.cfg is missing` means the link was lost: run the installer again.
 
 **8. Tell the bridge which lane feeds which tool.** Add to `printer.cfg`:
 
@@ -170,7 +172,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.6. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register (`INDX_STATUS` does not list the tool manager). On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.7. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -202,13 +204,13 @@ For a new version of the bridge. Your `printer.cfg`, your AFC files (calibrated 
   cd ~/indx-bridge && git pull && bash install.sh
   ```
 
-- **Installed from the zip:** copy the new `indx-bridge.zip` to the printer's home folder (for example `scp indx-bridge.zip pi@<printer>:~/` from your computer), then:
+- **Installed from GitHub's zip:** download the new `indx-bridge-main.zip` and copy it to the printer's home folder as in install step 6, then:
 
   ```sh
-  cd ~ && unzip -o indx-bridge.zip && bash ~/indx-bridge/install.sh
+  cd ~ && rm -rf indx-bridge-main && unzip -q indx-bridge-main.zip && rm -rf ~/indx-bridge && mv indx-bridge-main indx-bridge && bash ~/indx-bridge/install.sh
   ```
 
-  `-o` replaces the old files without asking.
+  This replaces the folder as a whole, so no file of the old version is left behind.
 
 The installer ends with the install check: every line should say `ok`. A `FAIL` means this version does not match your INDX or AFC: do not print, and go back to the previous version (below).
 
@@ -222,7 +224,7 @@ sudo systemctl restart klipper
 
 **5. Do what the changelog asks**, if anything. From 0.2.4 or older: every tool empty, each lane Loaded, then `INDX_BRIDGE_CALIBRATE LANE=ALL` (install steps 12 and 13) before the next load.
 
-**Going back to the previous version:** from GitHub, `cd ~/indx-bridge && git checkout <older commit>` then steps 2 to 5 without the `git pull`; from the zip, the same steps with the old zip.
+**Going back to the previous version:** with git, `cd ~/indx-bridge && git checkout <older commit> && bash install.sh`, then steps 3 to 5 (`git log --oneline` lists the commits; each version's commit message starts with its number). To come back to the newest version later: `git checkout main && git pull`. From the zip: the same steps with the older zip, which GitHub keeps under each commit (Browse files, Code, Download ZIP).
 
 ### Moving from indx-afc (0.2.11 and older)
 
@@ -245,7 +247,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.6`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.7`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |
@@ -264,11 +266,13 @@ The bridge is not updated, but what it relies on may have changed. Run the insta
 python3 ~/indx-bridge/tools/check_compat.py
 ```
 
+It finds Kalico as the installer does; if yours is somewhere else, add `--klipper ~/<kalico folder>`.
+
 A `FAIL` means wait for a bridge update (or go back to the INDX or AFC version you had) before printing.
 
 ## Removing the Bridge
 
-`bash ~/indx-bridge/install.sh remove`, take `[indx_bridge]` out of `printer.cfg`, and restart the Klipper service.
+`bash ~/indx-bridge/install.sh remove`, take `[indx_bridge]` out of `printer.cfg`, and restart the Klipper service. Unload every tool first. The AFC settings from install step 5 stay as they are; they only make sense with the bridge, so if you go back to another setup, take them from your backup (install step 1).
 
 ## AFC Settings
 
@@ -377,12 +381,12 @@ After install step 13, in this order, nothing printing, a hand near the emergenc
 
 1. **Start.** `INDX_BRIDGE_STATUS`: on, no warnings, no "not the bridge's any more" line. `INDX_TOOL_MANAGER` names `indx_bridge`.
 2. **Empty tools.** Change tools a few times with nothing loaded: nothing is ever synced.
-3. **One load.** `INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA`. The ram should stop at the gears with the buffer compressed. If the next pickup of T0 reports a misload, set `ram_relief` to 1 and repeat.
+3. **One load.** `INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA`. The ram should stop at the gears with the buffer's advance switch closed. If the next pickup of T0 reports a misload, set `ram_relief` to 1 and repeat.
 4. **Latch moves.** With T0 loaded, park it and pick it up. The lane motor must not turn during the latch moves.
 5. **Extrude.** T0 hot on the head: extrude 200 mm slowly, then fast. The slide should leave the trailing switch, reach advance, and come back, without the filament grinding or buckling. If it never leaves trailing, the spring is stronger than the filament's push through the tube.
 6. **Unload.** `INDX_BRIDGE_UNLOAD LANE=lane1`. Watch the buffer during the pull: it should work back and forth within its travel, 9 times with the default `unload_chunk`. If it bottoms out, lower `unload_chunk`. The filament ends at the lane's load sensor.
 7. **INDX page.** Load and unload T0 from the INDX page's buttons: same behavior.
-8. **By hand.** T0 loaded on the head: `INDX_BRIDGE_STATUS` shows lane1 SYNCED. Hold T0 and run `INDX_RELEASE_TOOL_BY_HAND`: nothing synced. Put T0 back on the head and run `INDX_SEAT_TOOL_BY_HAND TOOL=0`: lane1 SYNCED again.
+8. **By hand.** T0 loaded on the head: `INDX_BRIDGE_STATUS` shows lane1 SYNCED. Hold T0 and run `INDX_RELEASE_TOOL_BY_HAND` (INDX asks first; a locked latch opens only with a magnet on the activation button): nothing synced. Put T0 back on the head and run `INDX_SEAT_TOOL_BY_HAND TOOL=0`: lane1 SYNCED again.
 9. **Pause and resume**, in a small print: `PAUSE`, check the head parks where INDX parks it with no extra Z hop, `RESUME`, check the print goes on at the right place and height. Repeat after a tool change, so the tool on the head differs from the first one.
 10. **A two-tool print.**
 11. **Runout:** two tools with the same material and color (`INDX_BRIDGE_SYNC COLORS=1`), a print using one; cut the filament before its lane's prep sensor. INDX should switch to the other tool where the print stopped.
@@ -391,6 +395,6 @@ After install step 13, in this order, nothing printing, a hand near the emergenc
 ## Known Limits
 
 - The parts most likely to need tuning on a real printer: the ram and calibration against your buffer (its switch points, `ram_relief`), `unload_chunk` against your buffer's travel, and the first pause and resume.
-- `INDX_COLD_PULL` is not lane-aware: its pulls are latch moves with the lane standing still. Unload the lane's filament first, or do cold pulls with the PTFE off the tool.
-- The bridge replaces methods on live AFC and INDX objects at start (AFC's `CHANGE_TOOL`, `TOOL_LOAD`, `TOOL_UNLOAD`, `LANE_UNLOAD`, PAUSE/RESUME handlers, lane runout handlers; INDX's `_manager` and `_watch` in `indx_remap`) and wraps G-code commands (`CHANGE_TOOL`, `LOAD_FILAMENT`, `INDX_LOAD_FILAMENT`, `_INDX_UNLOAD_PULL`, `M104`/`M109`; on beta.5 and beta.6 also `INDX_RUNOUT` and `_INDX_REMAP_JOINED`). An update that renames them is caught by `check_compat.py`, by a start error, or by a line in `INDX_BRIDGE_STATUS`.
+- After `INDX_COLD_PULL` on a lane-fed tool the plug stays in the tube (see Cold pull under How It Works). INDX's public beta still writes the cold pull's moves as `F2400` without `=`, which Klipper may refuse as a "Malformed command": that is INDX's to fix, not the bridge's.
+- The bridge replaces methods on live AFC and INDX objects at start (AFC's `CHANGE_TOOL`, `TOOL_LOAD`, `TOOL_UNLOAD`, `LANE_UNLOAD`, PAUSE/RESUME handlers, lane runout handlers; INDX's `_manager` and `_watch` in `indx_remap`) and wraps G-code commands (`CHANGE_TOOL`, `LOAD_FILAMENT`, `_INDX_FIL_LOAD` (beta.15 and later), `INDX_LOAD_FILAMENT`, `_INDX_UNLOAD_PULL`, `_INDX_COLD_PULL_RUN`, `_TC_LATCH_MOVE` (acting only inside a cold pull), `M104`/`M109`; on beta.5 and beta.6 also `INDX_RUNOUT` and `_INDX_REMAP_JOINED`). An update that renames them is caught by `check_compat.py`, by a start error, or by a line in `INDX_BRIDGE_STATUS`.
 - On mainline Klipper (no `filament:runout` events) INDX only hears the runout of the lane in use, through AFC. INDX needs Kalico anyway.
