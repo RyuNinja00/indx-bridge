@@ -1483,8 +1483,28 @@ def run_all():
     afc.lanes["lane4"].unit_obj.ram_ok = False
     del LOG[:]
     r = err(lambda: g.cmd("INDX_BRIDGE_LOAD TOOL=3"))
+    check("load: AFC's homing move fails in the ram: stops before any feed, nothing left synced, no second homing move",
+          r and "homing move" in r and "failed" in r and not any(l.startswith("feed") for l in LOG) and synced(afc) == []
+          and not any(l.startswith("lane_move lane4 -") for l in LOG), (r, LOG))
+    afc.lanes["lane4"].unit_obj.ram_ok = True
+    # a snag: the filament stops short of the gears, the buffer never sees
+    # the ram (the user's printer, a tip caught at the tool's inlet)
+    snag = afc.lanes["lane4"]
+    snag.path, snag.tip, snag.rammed = 5000.0, 0.0, False
+    del LOG[:]
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD TOOL=3"))
     check("load: a ram that never reaches the gears stops before any feed, nothing left synced",
           r and "did not reach" in r and not any(l.startswith("feed") for l in LOG) and synced(afc) == [], (r, LOG))
+    check("load: ... and the lane is pulled back to its load sensor, not left down the tube",
+          "back at its load sensor" in (r or "") and snag.tip == 0.0
+          and any(l.startswith("lane_move lane4 -") and " load " in l for l in LOG), (r, snag.tip, LOG))
+    # the snag cleared: a path the ram reaches (dist_hub 900 - 20 blind, then up to 70 homing)
+    snag.path = 900.0
+    del LOG[:]
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD TOOL=3"))
+    check("load: ... and loads again from there once the path is clear", r is None and any(l.startswith("ram lane4") for l in LOG)
+          and any("LOAD_FILAMENT" in l and "TOOL=3" in l for l in LOG), (r, LOG))
+    snag.path, snag.tip = None, 0.0
     afc.lanes["lane1"].material = "Silk Rainbow"
     r = err(lambda: g.cmd("INDX_BRIDGE_LOAD TOOL=0"))
     check("load: an unknown material asks for TYPE=", r and "TYPE=" in r, r)
