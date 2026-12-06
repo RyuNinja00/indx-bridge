@@ -62,5 +62,37 @@ lines = run(OLD_CHELPER, NEW_AFC)
 check("old Klipper motion setup, AFC 1.3.0: no line", not any("cartesian_stepper_alloc" in l for l in lines), lines)
 check("the AFC version is named", any("note  AFC 1.3.0" in l for l in run(OLD_CHELPER, NEW_AFC)))
 
+
+
+def run_afc(unit_src):
+    """check_compat against a stand-in AFC_unit.py; the lines about arguments."""
+    with tempfile.TemporaryDirectory() as d:
+        k = os.path.join(d, "kalico")
+        os.makedirs(os.path.join(k, "klippy", "extras"))
+        with open(os.path.join(k, "klippy", "extras", "AFC_unit.py"), "w") as f:
+            f.write(unit_src)
+        out = subprocess.run([sys.executable, "-I", CHECK, "--klipper", k, "--config", os.path.join(d, "cfg")],
+                             capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if "AFC requires" in line or "AFC's " in line]
+
+
+V13 = ("class afcUnit:\n"
+       "    def load_then_home(self, lane, distance, assist_active, endstop, gcmd):\n        pass\n"
+       "    def lane_tool_unloaded(self, lane, gcmd):\n        pass\n")
+OLD = ("class afcUnit:\n"
+       "    def load_then_home(self, lane, distance, assist_active, endstop):\n        pass\n"
+       "    def lane_tool_unloaded(self, lane):\n        pass\n")
+NEXT = ("class afcUnit:\n"
+        "    def load_then_home(self, lane, distance, assist_active, endstop, gcmd, *, purge_mode):\n        pass\n"
+        "    def lane_tool_unloaded(self, lane, color, gcmd):\n        pass\n")
+lines = run_afc(V13)
+check("AFC v1.3.0's load_then_home(..., gcmd): the bridge passes it, no FAIL", not any("FAIL" in l for l in lines), lines)
+lines = run_afc(OLD)
+check("an older AFC without gcmd: no FAIL", not any("FAIL" in l for l in lines), lines)
+lines = run_afc(NEXT)
+check("an AFC requiring an argument the bridge does not pass: FAIL naming it",
+      any("FAIL" in l and "load_then_home" in l and "purge_mode" in l for l in lines)
+      and any("FAIL" in l and "lane_tool_unloaded" in l and "color" in l for l in lines), lines)
+
 print("all ok" if not fails else "%d FAILED" % fails)
 sys.exit(1 if fails else 0)
