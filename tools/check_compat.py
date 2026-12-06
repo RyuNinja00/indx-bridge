@@ -154,6 +154,66 @@ if t:
 t = "".join(read(f) for f in glob.glob(os.path.join(a.klipper, "klippy", "extras", "AFC_*.py")) + glob.glob(os.path.join(a.klipper, "klippy", "plugins", "AFC_*.py")))
 if t:
     check("AFC units (load_then_home)", t, [r"def load_then_home\(self, "])
+
+# The arguments AFC requires on each method the bridge calls, against what
+# the bridge passes (positional count, keyword names). A required argument
+# the bridge does not pass stops Klipper with "missing ... argument" the
+# first time that call runs (AFC v1.3.0 added gcmd to several, bridge 0.3.9
+# passes it). Only the classes a Box Turtle uses (not ACE, CFS, Toolchanger).
+BRIDGE_CALLS = {
+    # method: (files, positional args passed, keyword args passed)
+    "move_to": (("AFC_lane.py", "AFC_stepper.py"), 2, {"endstop", "assist_active", "use_homing", "gcmd"}),
+    "move_advanced": (("AFC_lane.py", "AFC_stepper.py"), 2, {"gcmd"}),
+    "sync_to_extruder": (("AFC_lane.py", "AFC_stepper.py"), 0, {"gcmd"}),
+    "unsync_to_extruder": (("AFC_lane.py", "AFC_stepper.py"), 0, {"gcmd"}),
+    "do_enable": (("AFC_lane.py", "AFC_stepper.py"), 1, set()),
+    "get_toolhead_endstop": (("AFC_lane.py", "AFC_stepper.py"), 0, set()),
+    "get_toolhead_pre_sensor_state": (("AFC_lane.py", "AFC_stepper.py"), 0, set()),
+    "load_then_home": (("AFC_unit.py",), 4, {"gcmd"}),
+    "lane_tool_unloaded": (("AFC_unit.py",), 1, {"gcmd"}),
+    "AFC_error": (("AFC_error.py",), 1, {"pause", "gcmd"}),
+    "handle_activate_extruder": (("AFC_functions.py",), 1, {"gcmd"}),   # 1: eventtime, where AFC has it
+    "get_current_lane_obj": (("AFC_functions.py",), 0, set()),
+    "ConfigRewrite": (("AFC_functions.py",), 4, set()),
+}
+import ast
+asts = {}
+args_bad = 0
+for meth, (files, npos, kws) in sorted(BRIDGE_CALLS.items()):
+    found = False
+    for fn in files:
+        f = find(fn)
+        if f is None:
+            continue
+        if f not in asts:
+            try:
+                asts[f] = ast.parse(read(f))
+            except SyntaxError:
+                asts[f] = None
+        tree = asts[f]
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.FunctionDef) and node.name == meth):
+                continue
+            found = True
+            args = node.args
+            pos = [x.arg for x in args.posonlyargs + args.args][1:]          # without self
+            npos_def = len(args.defaults)
+            required_pos = pos[:len(pos) - npos_def] if npos_def else pos
+            required_kwonly = [x.arg for x, d in zip(args.kwonlyargs, args.kw_defaults) if d is None]
+            missing = [x for i, x in enumerate(pos) if x in required_pos and i >= npos and x not in kws]
+            missing += [x for x in required_kwonly if x not in kws]
+            if missing:
+                bad += 1
+                args_bad += 1
+                print("  FAIL  AFC's %s (%s) requires %s, which this bridge does not pass: update the bridge"
+                      % (meth, fn, ", ".join(missing)))
+    if not found:
+        warn += 1
+        print("  warn  AFC's %s not found in %s" % (meth, " or ".join(files)))
+if not args_bad:
+    print("  ok    AFC requires no argument the bridge does not pass (%d methods it calls)" % len(BRIDGE_CALLS))
 t = read(os.path.join(a.klipper, "klippy", "extras", "filament_switch_sensor.py"))
 check("Klipper sends filament:runout (Kalico does; INDX's spool join hears the lanes' sensors with it)", t, [r"filament:runout"], fatal=False)
 t = read(os.path.join(a.klipper, "klippy", "gcode.py"))

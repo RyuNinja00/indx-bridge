@@ -2,6 +2,25 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.9
+
+**Fixes a shutdown on every load with AFC v1.3.0 (and AFC DEV from bc914b1, mid-November 2026). Update before loading a tool.**
+
+AFC v1.3.0 includes AFC's fix for Kalico's G-code lock (AFC PR #912): AFC now passes the running command (`gcmd`) through its own methods, and several of them require it. The bridge did not pass it, so:
+
+- **every load stopped Klipper** at the lane's push to the gears: `Internal error on command:"LOAD_FILAMENT"`, `load_then_home() missing 1 required positional argument: 'gcmd'` in `klippy.log`;
+- unloads, the lane's way home after an unload, `INDX_BRIDGE_CALIBRATE`, and moving the lane sync at a pickup or park of a **loaded** tool would have stopped Klipper the same way;
+- **a spool running out during a print** would have stopped Klipper instead of INDX's spool join taking over (AFC now passes its context to the lane runout handlers the bridge replaces).
+
+0.3.8 made this more likely by asking for AFC v1.3.0; the bridge itself was written against an AFC build from before that change, and its install check only checked that AFC's methods exist, not what they require.
+
+- Every AFC call now passes the right command context: the bridge command's own (a load, an unload, a calibration), `sub_command` inside INDX's events (a tool change, a pickup or park), `callback` from a timer or a sensor. An older AFC, whose `gcmd` is optional, is called as before.
+- The AFC methods the bridge replaces (AFC's tool change, load, unload, eject and the lane runout handlers) take AFC's context and hand it on.
+- **The install check reads the arguments AFC requires** on each of the 13 methods the bridge calls, and fails naming any the bridge does not pass, before a restart instead of at the first load. Against AFC 1.2.14 (1e400e2), 1.2.20 (bc914b1) and 1.3.0: ok.
+- **The tests run twice:** once against the older AFC's methods, once against stand-ins with v1.3.0's signatures, which refuse a missing context and check each one against the G-code lock (a context that would deadlock or be refused under Kalico fails the test). The 0.3.8 bridge fails the second run; 0.3.9 passes both (331 checks, 373 with INDX's `indx_remap.py`).
+
+**If a load stopped Klipper:** `FIRMWARE_RESTART`, then `INDX_BRIDGE_STATUS`. The shutdown came before the lane moved, so the filament is where it was; the tool was picked up empty. Update (`cd ~/indx-bridge && git pull && bash install.sh`, restart the Klipper service), check `INDX_TOOL_MANAGER` names 0.3.9, then load again.
+
 ## 0.3.8
 
 AFC released v1.3.0 (5 December 2026). No change to what the bridge does on the printer.

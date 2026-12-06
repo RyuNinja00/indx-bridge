@@ -67,7 +67,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.8"
+VERSION = "0.3.9"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")
@@ -128,6 +128,7 @@ class IndxBridge:
         self.prev = {}             # gcode commands this module wrapped
         self.temp_fns = {}
         self.mine = {}             # command -> the handler gcode holds for this module
+        self.ctx = []              # AFC's command context for the code running now (see _afc)
         self.ready = False
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
@@ -139,7 +140,7 @@ class IndxBridge:
                       ("filament_state", self._ev_filament_state), ("stop", self._ev_reconcile),
                       ("tool_state", self._ev_reconcile),
                       ("boot", self._ev_boot), ("before_prime", self._ev_before_prime)):
-            self.printer.register_event_handler("indx:" + e, fn)
+            self.printer.register_event_handler("indx:" + e, self._in_event(fn))
         for cmd, fn, desc in (
                 ("INDX_BRIDGE_STATUS", self.cmd_STATUS, "INDX Bridge: which lane feeds which tool, what is synced, the spool join, warnings"),
                 ("INDX_BRIDGE_LOAD", self.cmd_LOAD, "INDX Bridge: load LANE= (or TOOL=) into its tool: pick it up, ram to the gears, LOAD_FILAMENT. TYPE= COLOR= optional (AFC's for the lane). In a paused print: the tool on the head only, then back to where the pause parked"),
@@ -149,7 +150,7 @@ class IndxBridge:
                 ("INDX_BRIDGE_CALIBRATE", self.cmd_CALIBRATE, "INDX Bridge: measure LANE='s path (or LANE=ALL) from its load sensor to its tool's gears and save dist_hub (a little shorter, for AFC's ram). The tool must be empty. MAX= longest path to try (mm, 3000), SAVE=0 to only measure"),
                 ("INDX_BRIDGE_SYNC", self.cmd_SYNC, "INDX Bridge: match AFC's loaded lane and syncs to the tool INDX has on the head (no moves), and check the bridge's commands. COLORS=1: AFC's lane colors into INDX"),
                 ("_INDX_BRIDGE_LANE_HOME", self.cmd_LANE_HOME, "Inner - INDX Bridge: after an unload, TOOL='s lane back to its load sensor")):
-            self.gcode.register_command(cmd, fn, desc=desc)
+            self.gcode.register_command(cmd, self._in_cmd(fn), desc=desc)
 
     # ---- startup ---------------------------------------------------------
 
@@ -171,7 +172,7 @@ class IndxBridge:
             if orig is None:
                 raise self.printer.config_error("[indx_bridge] this AFC has no %s: update AFC or this bridge" % name)
             self.orig[name] = orig
-            setattr(self.afc, name, fn)
+            setattr(self.afc, name, self._from_afc(fn, orig))
         # AFC's PAUSE and RESUME (it registers them at its PREP, 2 s after
         # the start, by these attributes): no Z hop and no position restore
         # of AFC's own. INDX parks and comes back itself; AFC's restore would
@@ -342,6 +343,25 @@ class IndxBridge:
         except Exception:
             logging.exception("INDX Bridge: start")
 
+    def _from_afc(self, fn, orig):
+        """A method of AFC's the bridge replaced: AFC v1.3.0 calls it with
+        its command context (gcmd=, or by position where AFC's own method
+        has gcmd there, as LANE_UNLOAD), which the bridge's code then runs in."""
+        # gcmd's place among the arguments AFC can pass by position (not a
+        # keyword-only gcmd, as TOOL_LOAD's)
+        names = [n for n, p in _params(orig).items() if n != "self" and p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+        at = names.index("gcmd") if "gcmd" in names else None
+
+        def handler(*a, **kw):
+            ctx = kw.get("gcmd")
+            if ctx is None and at is not None and len(a) > at:
+                ctx = a[at]
+            if ctx is not None:
+                return self._with_ctx(ctx, fn, *a, **kw)
+            return fn(*a, **kw)
+        return handler
+
     def _wrap_lane(self, lane):
         if getattr(lane, "_indx_bridge_wrapped", False):
             return
@@ -349,7 +369,8 @@ class IndxBridge:
         for name in ("_perform_pause_runout", "_perform_infinite_runout"):
             orig = getattr(lane, name, None)
             if orig is not None:
-                setattr(lane, name, (lambda o=orig, n=name, l=lane: self._lane_runout(l, o, n)))
+                # AFC v1.3.0 passes its command context (gcmd); older AFC nothing
+                setattr(lane, name, (lambda *a, o=orig, n=name, l=lane, **kw: self._lane_runout(l, o, n, *a, **kw)))
 
     @staticmethod
     def _lane_map(lane):
@@ -412,7 +433,7 @@ class IndxBridge:
             return False
 
         def handler(gcmd, p=prev):
-            return fn(gcmd, p)
+            return self._with_ctx(gcmd, fn, gcmd, p)
         self.gcode.register_command(name, handler, desc=desc)
         # what gcode holds now (Kalico wraps a handler in its own parameter
         # parser): how a later check knows the command is still the bridge's
@@ -426,7 +447,7 @@ class IndxBridge:
         for cmd, wait in (("M104", 0), ("M109", 1)):
             fn = self.temp_fns.get(cmd)
             if fn is None:
-                fn = self.temp_fns[cmd] = (lambda gcmd, w=wait: self._cmd_temp(gcmd, w))
+                fn = self.temp_fns[cmd] = (lambda gcmd, w=wait: self._with_ctx(gcmd, self._cmd_temp, gcmd, w))
             if getattr(self.gcode, "ready_gcode_handlers", {}).get(cmd) is not fn:
                 self.gcode.register_command(cmd, None)
                 self.gcode.register_command(cmd, fn, desc="INDX Bridge: nozzle temperature with INDX's heat rules (INDX_SET_TEMP); "
@@ -673,17 +694,22 @@ class IndxBridge:
             else:
                 for lane in self.lanes.values():
                     if getattr(lane, "_synced_to_extruder", False):
-                        lane.unsync_to_extruder()
+                        self._afc(lane.unsync_to_extruder)
             return
         if cur is not None:
-            cur.unsync_to_extruder()
+            self._afc(cur.unsync_to_extruder)
             cur.set_tool_unloaded(normal_toolchange=True)
             if cur.prep_state and cur.load_state:
                 # still in its tool, parked: a loaded lane for AFC, not an empty one
                 cur.status = self.enums[2].LOADED
         if want is not None:
             want.set_tool_loaded(normal_toolchange=True)
-        f.handle_activate_extruder()
+        fn = f.handle_activate_extruder
+        if _has_param(fn, "eventtime"):
+            # AFC v1.3.0: (eventtime, gcmd), called with 0 by AFC itself
+            self._afc(fn, 0)
+        else:
+            self._afc(fn)
         self.afc.save_vars()
 
     def _lane_follows(self, lane):
@@ -706,14 +732,14 @@ class IndxBridge:
         # a synced lane whose motor is off follows nothing: AFC switches a
         # lane's motor off after many of its own moves
         lane.do_enable(True)
-        lane.sync_to_extruder()
+        self._afc(lane.sync_to_extruder)
         if self._lane_follows(lane) is False:
             drive = getattr(lane, "drive_stepper", None) or lane
             logging.info("INDX Bridge: %s was not on the extruder although AFC had it synced: syncing again", lane.name)
             for o in (drive, lane):
                 if hasattr(o, "_synced_to_extruder"):
                     o._synced_to_extruder = None if not isinstance(getattr(o, "_synced_to_extruder"), bool) else False
-            lane.sync_to_extruder()
+            self._afc(lane.sync_to_extruder)
         return self._lane_follows(lane) is not False
 
     def _cmd_indx_load_filament(self, gcmd, prev):
@@ -783,6 +809,55 @@ class IndxBridge:
             # out of the gears: the lane takes the rest back when it is done
             self.reactor.register_callback(lambda e, d=d: self._run_locked("_INDX_BRIDGE_LANE_HOME TOOL=%d" % d))
 
+    # ---- AFC's command context ---------------------------------------------
+    #
+    # AFC v1.3.0 (and DEV from bc914b1, AFC PR #912) passes the command
+    # context through its methods (gcmd=) and runs its own G-code through it:
+    # a real gcmd inside a command, "sub_command" inside an event fired from a
+    # command (the G-code lock is held and cannot be let go), "callback" from
+    # a timer or a sensor (the lock is not held: AFC takes it). Older AFC has
+    # no such argument. self.ctx holds the context of the code running now.
+
+    def _with_ctx(self, ctx, fn, *a, **kw):
+        self.ctx.append(ctx)
+        try:
+            return fn(*a, **kw)
+        finally:
+            self.ctx.pop()
+
+    def _in_cmd(self, fn):
+        """A G-code command of the bridge's: its own gcmd is the context."""
+        return lambda gcmd: self._with_ctx(gcmd, fn, gcmd)
+
+    def _lock_held(self):
+        m = getattr(self.gcode, "mutex", None)
+        try:
+            return bool(m.test()) if m is not None else True
+        except Exception:
+            return True
+
+    def _in_event(self, fn):
+        """An INDX event: sent from inside an INDX command (the lock held),
+        or from a timer (not)."""
+        def handler(*a, **kw):
+            # inside an INDX command (also one the bridge started): AFC's
+            # "sub_command", whatever command is further out
+            return self._with_ctx("sub_command" if self._lock_held() else "callback", fn, *a, **kw)
+        return handler
+
+    def _afc_ctx(self):
+        if self.ctx:
+            return self.ctx[-1]
+        return "sub_command" if self._lock_held() else "callback"
+
+    def _afc(self, fn, *a, **kw):
+        """Call an AFC method, with the command context where AFC requires one
+        (gcmd= without a default: v1.3.0, DEV from bc914b1). An older AFC's
+        optional gcmd expects a real command or nothing: left out, as before."""
+        if "gcmd" not in kw and _takes_gcmd(fn):
+            kw["gcmd"] = self._afc_ctx()
+        return fn(*a, **kw)
+
     def _run_locked(self, script):
         try:
             self.gcode.run_script(script)
@@ -806,7 +881,7 @@ class IndxBridge:
     def _afc_tool_load(self, cur_lane, purge_length=None, set_start_time=False, *args, **kw):
         d = self.lane_dock.get(cur_lane.name)
         if d is None:
-            self.afc.error.AFC_error("INDX Bridge: %s feeds no INDX tool, not loading" % cur_lane.name, pause=False)
+            self._afc(self.afc.error.AFC_error, "INDX Bridge: %s feeds no INDX tool, not loading" % cur_lane.name, pause=False)
             return False
         self._load(d)
         return True
@@ -814,7 +889,7 @@ class IndxBridge:
     def _afc_tool_unload(self, cur_lane, set_start_time=True, force_unload=False, *args, **kw):
         d = self.lane_dock.get(cur_lane.name)
         if d is None:
-            self.afc.error.AFC_error("INDX Bridge: %s feeds no INDX tool, not unloading" % cur_lane.name, pause=False)
+            self._afc(self.afc.error.AFC_error, "INDX Bridge: %s feeds no INDX tool, not unloading" % cur_lane.name, pause=False)
             return False
         self._unload(d)
         return True
@@ -822,7 +897,7 @@ class IndxBridge:
     def _afc_lane_unload(self, cur_lane, *args, **kw):
         d = self.lane_dock.get(cur_lane.name)
         if d is not None and self._has_filament(d):
-            self.afc.error.AFC_error(
+            self._afc(self.afc.error.AFC_error,
                 "INDX Bridge: T%d still has %s's filament in it. Unload it first (INDX_BRIDGE_UNLOAD LANE=%s, or the "
                 "Unload button): ejecting now would pull it out of a cold nozzle." % (d, cur_lane.name, cur_lane.name), pause=False)
             return
@@ -896,14 +971,14 @@ class IndxBridge:
         self._apply(None)
         self.gcode.respond_info("INDX Bridge: %s to T%d's gears (%.0f mm at most, until its buffer triggers)" % (lane.name, d, lane.dist_hub))
         lane.do_enable(True)
-        homed, moved, warn = lane.unit_obj.load_then_home(lane, lane.dist_hub, AA.DYNAMIC, lane.get_toolhead_endstop())
+        homed, moved, warn = self._afc(lane.unit_obj.load_then_home, lane, lane.dist_hub, AA.DYNAMIC, lane.get_toolhead_endstop())
         if warn == MW.ERROR or not lane.get_toolhead_pre_sensor_state():
             lane.do_enable(False)
             raise self.gcode.error("INDX Bridge: %s did not reach T%d's gears (moved %.0f mm, the buffer did not see the ram). "
                                    "Check the path and dist_hub, then try again." % (lane.name, d, moved or 0.0))
         relief = float(self._setting("ram_relief") or 0.0)
         if relief > 0:
-            lane.move_advanced(-relief, SM.SHORT)
+            self._afc(lane.move_advanced, -relief, SM.SHORT)
         lane.loaded_to_hub = True
         self._set_rammed(d, True)
 
@@ -1011,14 +1086,14 @@ class IndxBridge:
         chunk = min(max(float(self._setting("unload_chunk") or 8.0), 2.0), 20.0)
         n = max(1, int(math.ceil(length / chunk)))
         step = length / n
-        lane.unsync_to_extruder()
+        self._afc(lane.unsync_to_extruder)
         lane.do_enable(True)
         self.gcode.respond_info("INDX Bridge: T%d %s, %.0f mm in %d parts, %s following" % (t, what, length, n, lane.name))
         self.following_pull = True
         try:
             for _ in range(n):
                 self.gcode.run_script_from_command("_TC_LATCH_MOVE E=-%.3f F=%.0f%s" % (step, feed, (" I=%s" % cur) if cur is not None else ""))
-                lane.move_advanced(-step, SM.SHORT)
+                self._afc(lane.move_advanced, -step, SM.SHORT)
             self.gcode.run_script_from_command("M400")
         finally:
             self.following_pull = False
@@ -1058,9 +1133,9 @@ class IndxBridge:
         SM, AA, ST, MW = self.enums
         if self.afc.function.get_current_lane_obj() is lane:
             self._apply(None)
-        lane.unsync_to_extruder()
+        self._afc(lane.unsync_to_extruder)
         lane.do_enable(True)
-        _, _, warn = lane.move_to(lane.dist_hub * -1, SM.LONG, assist_active=AA.DYNAMIC,
+        _, _, warn = self._afc(lane.move_to, lane.dist_hub * -1, SM.LONG, assist_active=AA.DYNAMIC,
                                   endstop=lane.load_es, use_homing=self.afc.homing_enabled)
         self.pulled = None
         self._set_rammed(d, False)
@@ -1070,10 +1145,10 @@ class IndxBridge:
         tries = 0
         while not lane.raw_load_state and lane.prep_state and tries < 5:
             tries += 1
-            lane.move_advanced(lane.short_move_dis, SM.SHORT)
+            self._afc(lane.move_advanced, lane.short_move_dis, SM.SHORT)
         lane.loaded_to_hub = False
         lane.status = ST.LOADED if (lane.prep_state and lane.load_state) else ST.NONE
-        lane.unit_obj.lane_tool_unloaded(lane)
+        self._afc(lane.unit_obj.lane_tool_unloaded, lane)
         lane.do_enable(False)
         self.afc.save_vars()
 
@@ -1185,9 +1260,16 @@ class IndxBridge:
         return (r is not None and bool(self._setting("spool_join")) and getattr(r, "state", "") == "ok"
                 and getattr(r, "join_on", False) and hasattr(r, "_runout"))
 
-    def _lane_runout(self, lane, orig, name):
+    def _lane_runout(self, lane, orig, name, *a, **kw):
         """AFC calls this for a runout on the lane in use while printing
-        (prep or load sensor, or weight)."""
+        (prep or load sensor, or weight). a/kw: what AFC passed (v1.3.0: its
+        command context), handed on to AFC's own handler."""
+        ctx = kw.get("gcmd", a[0] if a else None)
+        if ctx is not None:
+            return self._with_ctx(ctx, self._lane_runout_in, lane, orig, name, a, kw)
+        return self._lane_runout_in(lane, orig, name, a, kw)
+
+    def _lane_runout_in(self, lane, orig, name, a, kw):
         d = self.lane_dock.get(lane.name)
         if d is not None:
             seen = self.reactor.monotonic() - self.evt.get(self.wired.get(d), -1e9) < 5.0
@@ -1205,7 +1287,7 @@ class IndxBridge:
             # AFC's infinite spool unloads into a lane on the same extruder;
             # on INDX the next lane feeds another tool: pause instead
             orig = getattr(type(lane), "_perform_pause_runout").__get__(lane)
-        return orig()
+        return orig(*a, **kw)
 
     def _indx_runout(self, d):
         # From a reactor callback, outside the gcode lock: _runout runs PAUSE
@@ -1392,7 +1474,7 @@ class IndxBridge:
                                    "At rest it must be open (QUERY_BUFFER, check the wiring)" % lane.name)
         self._pickup_empty(d, "calibrating")
         self._apply(None)
-        lane.unsync_to_extruder()
+        self._afc(lane.unsync_to_extruder)
         lane.do_enable(True)
         endstop = lane.get_toolhead_endstop()
         old = lane.dist_hub
@@ -1401,7 +1483,7 @@ class IndxBridge:
             # AFC's own calibration speed (its short-move speed): AFC never
             # homes to a buffer at its long-move speed
             cal_speed = getattr(SM, "CALIBRATION", SM.SHORT)
-            _, fast, warn = lane.move_to(maxd, cal_speed, endstop=endstop, assist_active=AA.DYNAMIC, use_homing=True)
+            _, fast, warn = self._afc(lane.move_to, maxd, cal_speed, endstop=endstop, assist_active=AA.DYNAMIC, use_homing=True)
             if warn == MW.ERROR:
                 # AFC's homing move itself failed (it logs why in AFC.log). Do
                 # not try another homing move to bring it back: it would most
@@ -1417,12 +1499,12 @@ class IndxBridge:
             # back off until the switch opens, then home again slowly
             back = 0.0
             while lane.get_toolhead_pre_sensor_state() and back < CAL_BACKOFF * CAL_BACKOFF_TRIES:
-                lane.move_advanced(-CAL_BACKOFF, SM.SHORT)
+                self._afc(lane.move_advanced, -CAL_BACKOFF, SM.SHORT)
                 back += CAL_BACKOFF
             if lane.get_toolhead_pre_sensor_state():
                 self._cal_home(d, fast, old)
                 raise self.gcode.error("INDX Bridge: %s's advance switch stayed closed after backing off %.0f mm: check the buffer" % (lane.name, back))
-            _, slow, warn = lane.move_to(back + CAL_BACKOFF, SM.SHORT, endstop=endstop, use_homing=True)
+            _, slow, warn = self._afc(lane.move_to, back + CAL_BACKOFF, SM.SHORT, endstop=endstop, use_homing=True)
             if warn == MW.ERROR or not lane.get_toolhead_pre_sensor_state():
                 self._cal_home(d, fast, old)
                 raise self.gcode.error("INDX Bridge: %s's slow pass did not trigger the buffer again: check the buffer and try again" % lane.name)
@@ -1546,6 +1628,33 @@ class IndxBridge:
                 "spool_join": bool(self.wired) or self._join_ready(),
                 "sensors": {str(d): n for d, n in self.wired.items()},
                 "rammed": sorted(self.rammed), "warnings": list(self.warnings)}
+
+
+_PARAMS = {}
+
+
+def _params(fn):
+    f = getattr(fn, "__func__", fn)
+    r = _PARAMS.get(f)
+    if r is None:
+        try:
+            r = dict(inspect.signature(f).parameters)
+        except (TypeError, ValueError):
+            r = {}
+        _PARAMS[f] = r
+    return r
+
+
+def _has_param(fn, name):
+    return name in _params(fn)
+
+
+def _takes_gcmd(fn):
+    """True for an AFC method that requires a command context (gcmd without a
+    default: AFC v1.3.0 and DEV from bc914b1). An older AFC's gcmd, where it
+    has one, is optional."""
+    p = _params(fn).get("gcmd")
+    return p is not None and p.default is inspect.Parameter.empty
 
 
 def _sends_events(helper):

@@ -26,6 +26,40 @@ from enum import Enum
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "klipper_extras"))
 
+# INDX_BRIDGE_TEST_AFC=1.3: the AFC fakes take AFC v1.3.0's signatures (AFC
+# PR #912, DEV from bc914b1): a command context (gcmd=) is required on
+# move_to, move_advanced, sync/unsync_to_extruder, load_then_home,
+# lane_tool_unloaded and AFC_error, and AFC passes one to the methods the
+# bridge replaces. Unset: an older AFC with no such argument. Without the
+# variable this file runs itself again with it, so both are tested.
+NEW_AFC = os.environ.get("INDX_BRIDGE_TEST_AFC") == "1.3"
+CTX = []        # (AFC method, the context the bridge passed): "gcmd", "sub_command", "callback"
+
+
+def afc_kw(gcode):
+    """How AFC v1.3.0 calls a method the bridge replaced: with its context
+    (here a command's, the lock held as in a command)."""
+    return {"gcmd": Gcmd(gcode, "AFC_TEST")} if NEW_AFC else {}
+
+
+def afc_ctx(gcode, method, gcmd):
+    """AFC v1.3.0's run_script with this context, at this moment: a real gcmd
+    or "sub_command" needs the G-code lock held (Kalico refuses
+    run_script_from_command without it), "callback" takes the lock (inside a
+    command it never returns)."""
+    if isinstance(gcmd, Gcmd):
+        kind = "gcmd"
+    elif gcmd in ("sub_command", "callback", "force_acquire"):
+        kind = gcmd
+    else:
+        raise TypeError("%s: gcmd=%r is not a command context" % (method, gcmd))
+    CTX.append((method, kind))
+    if kind in ("gcmd", "sub_command") and not gcode.locked:
+        raise GError("%s: run_script_from_command requires the G-code mutex (gcmd=%s outside the lock)" % (method, kind))
+    if kind in ("callback", "force_acquire") and gcode.locked:
+        LOG.append("DEADLOCK %s gcmd=%s" % (method, kind))
+        raise Deadlock("%s gcmd=%s inside the lock" % (method, kind))
+
 
 class SpeedMode(Enum):
     NONE = None
@@ -62,7 +96,16 @@ sys.modules["somewhere.AFC_lane_mod"] = afc_mod
 
 import indx_bridge  # noqa: E402
 
-LOG = []
+ALL_LOG = []     # every LOG line of the run (LOG is cleared between tests)
+
+
+class _Log(list):
+    def append(self, x):
+        ALL_LOG.append(x)
+        list.append(self, x)
+
+
+LOG = _Log()
 NODEF = object()
 
 
@@ -152,6 +195,12 @@ class Gcode:
         self.ready_gcode_handlers = {}
         self.info = []
         self.locked = 0
+        gc = self
+
+        class _Mutex:
+            def test(m):
+                return gc.locked > 0
+        self.mutex = _Mutex()
 
     def register_command(self, name, fn, desc=None):
         if fn is None:
@@ -329,7 +378,21 @@ class Unit:
     def __init__(self):
         self.ram_ok = True
 
-    def load_then_home(self, lane, dist, assist, endstop):
+    if NEW_AFC:
+        def load_then_home(self, lane, dist, assist, endstop, gcmd):
+            afc_ctx(lane.printer.gcode, "load_then_home", gcmd)
+            return self._load_then_home(lane, dist, assist, endstop, gcmd=gcmd)
+
+        def lane_tool_unloaded(self, lane, gcmd):
+            afc_ctx(lane.printer.gcode, "lane_tool_unloaded", gcmd)
+    else:
+        def load_then_home(self, lane, dist, assist, endstop):
+            return self._load_then_home(lane, dist, assist, endstop)
+
+        def lane_tool_unloaded(self, lane):
+            pass
+
+    def _load_then_home(self, lane, dist, assist, endstop, **ctx):
         LOG.append("ram %s %.0f %s kl_synced=%s" % (lane.name, dist, endstop, lane.kl_synced))
         if lane.path is not None:
             # AFC's load_then_home: dist - load_undershoot (20) without watching
@@ -337,12 +400,9 @@ class Unit:
             blind = dist - 20.0
             lane.blind_past_gears = max(0.0, lane.tip + blind - lane.path)
             lane.tip += blind
-            return lane.move_to(20.0, SpeedMode.SHORT, endstop=endstop, use_homing=True)
+            return lane.move_to(20.0, SpeedMode.SHORT, endstop=endstop, use_homing=True, **ctx)
         lane.rammed = self.ram_ok
         return (self.ram_ok, dist, AFCMoveWarning.NONE if self.ram_ok else AFCMoveWarning.ERROR)
-
-    def lane_tool_unloaded(self, lane):
-        pass
 
 
 class RunoutHelper:
@@ -414,24 +474,64 @@ class Lane(BaseLane):
         self.fila_prep.runout_helper.note_filament_present(self.printer.reactor.monotonic(), state)
         if (not state and self.afc.function.get_current_lane_obj() is self and self.afc.function.is_printing()
                 and self.raw_load_state):
+            # AFC v1.3.0 (AFC_lane.py): from the sensor's callback, the lock
+            # not held: gcmd="callback", by keyword
+            kw = {"gcmd": "callback"} if NEW_AFC else {}
             if self.runout_lane is not None:
-                self._perform_infinite_runout()
+                self._perform_infinite_runout(**kw)
             else:
-                self._perform_pause_runout()
+                self._perform_pause_runout(**kw)
 
-    def _perform_pause_runout(self):
-        LOG.append("afc pause_runout %s" % self.name)
+    if NEW_AFC:
+        def _perform_pause_runout(self, gcmd):
+            afc_ctx(self.printer.gcode, "_perform_pause_runout", gcmd)
+            LOG.append("afc pause_runout %s" % self.name)
 
-    def _perform_infinite_runout(self):
-        LOG.append("afc infinite_runout %s" % self.name)
+        def _perform_infinite_runout(self, gcmd):
+            afc_ctx(self.printer.gcode, "_perform_infinite_runout", gcmd)
+            LOG.append("afc infinite_runout %s" % self.name)
 
-    def sync_to_extruder(self, update_current=True):
+        def sync_to_extruder(self, update_current=True, *, gcmd):
+            afc_ctx(self.printer.gcode, "sync_to_extruder", gcmd)
+            self._sync()
+
+        def unsync_to_extruder(self, update_current=True, *, gcmd):
+            afc_ctx(self.printer.gcode, "unsync_to_extruder", gcmd)
+            self._unsync()
+
+        def move_to(self, distance, speed_mode, endstop=None, assist_active=None, use_homing=True, *, gcmd):
+            afc_ctx(self.printer.gcode, "move_to", gcmd)
+            return self._move_to(distance, speed_mode, endstop, assist_active, use_homing)
+
+        def move_advanced(self, distance, speed_mode, assist_active=None, *, gcmd):
+            afc_ctx(self.printer.gcode, "move_advanced", gcmd)
+            return self._move_advanced(distance, speed_mode, assist_active)
+    else:
+        def _perform_pause_runout(self):
+            LOG.append("afc pause_runout %s" % self.name)
+
+        def _perform_infinite_runout(self):
+            LOG.append("afc infinite_runout %s" % self.name)
+
+        def sync_to_extruder(self, update_current=True):
+            self._sync()
+
+        def unsync_to_extruder(self, update_current=True):
+            self._unsync()
+
+        def move_to(self, distance, speed_mode, endstop=None, assist_active=None, use_homing=True):
+            return self._move_to(distance, speed_mode, endstop, assist_active, use_homing)
+
+        def move_advanced(self, distance, speed_mode, assist_active=None):
+            return self._move_advanced(distance, speed_mode, assist_active)
+
+    def _sync(self):
         # as AFC: skipped when its own record says synced already
         if not self._synced_to_extruder:
             self.kl_synced = True
         self._synced_to_extruder = True
 
-    def unsync_to_extruder(self, update_current=True):
+    def _unsync(self):
         self._synced_to_extruder = self.kl_synced = False
 
     def set_tool_loaded(self, normal_toolchange=False):
@@ -453,7 +553,7 @@ class Lane(BaseLane):
             return self.adv_at_rest or self.tip >= self.path + self.comp
         return self.rammed
 
-    def move_to(self, distance, speed_mode, endstop=None, assist_active=None, use_homing=True):
+    def _move_to(self, distance, speed_mode, endstop=None, assist_active=None, use_homing=True):
         LOG.append("lane_move %s %.0f %s kl_synced=%s" % (self.name, distance, endstop, self.kl_synced))
         self.speeds.append(speed_mode)
         if self.path is not None and use_homing and self.homing_fails:
@@ -476,7 +576,7 @@ class Lane(BaseLane):
                 return (False, total, AFCMoveWarning.ERROR)
         return (True, abs(distance), AFCMoveWarning.NONE)
 
-    def move_advanced(self, distance, speed_mode, assist_active=None):
+    def _move_advanced(self, distance, speed_mode, assist_active=None):
         self.net += distance
         if self.path is not None:
             self.tip += distance
@@ -494,15 +594,25 @@ class Function:
     def ConfigRewrite(self, section, key, value, msg=""):
         LOG.append("config_rewrite [%s] %s: %s" % (section, key, value))
 
-    def handle_activate_extruder(self):
+    if NEW_AFC:
+        def handle_activate_extruder(self, eventtime, gcmd):
+            afc_ctx(self.afc.printer.gcode, "handle_activate_extruder", gcmd)
+            self._activate({"gcmd": gcmd})
+    else:
+        def handle_activate_extruder(self, gcmd=None):      # AFC DEV 1e400e2's
+            if gcmd is not None and not isinstance(gcmd, Gcmd):
+                raise TypeError("old AFC: gcmd=%r is not a GCodeCommand" % (gcmd,))
+            self._activate({})
+
+    def _activate(self, kw):
         cur = self.get_current_lane_obj()
         for l in self.afc.lanes.values():
             if l is not cur:
                 l.do_enable(False)
-                l.unsync_to_extruder()
+                l.unsync_to_extruder(**kw)
         if cur is not None:
             cur.do_enable(True)
-            cur.sync_to_extruder()
+            cur.sync_to_extruder(**kw)
 
     def is_printing(self, check_movement=False):
         return self.afc.printer.objects["print_stats"].state == "printing"
@@ -515,8 +625,13 @@ class Err:
     def __init__(self):
         self.reset = 0
 
-    def AFC_error(self, msg, pause=True):
-        LOG.append("afc_error " + msg)
+    if NEW_AFC:
+        def AFC_error(self, msg, pause=True, stack_name=None, *, gcmd):
+            afc_ctx(self.gcode, "AFC_error", gcmd)
+            LOG.append("afc_error " + msg)
+    else:
+        def AFC_error(self, msg, pause=True):
+            LOG.append("afc_error " + msg)
 
     def cmd_AFC_PAUSE(self, gcmd):
         LOG.append("AFC PAUSE moves (z hop)")
@@ -538,6 +653,7 @@ class AFC:
         self.ext = Ext()
         self.function = Function(self)
         self.error = Err()
+        self.error.gcode = printer.gcode
         self.lanes = {}
         for i in range(4):
             n = "lane%d" % (i + 1)
@@ -548,7 +664,11 @@ class AFC:
         g = self.printer.gcode
         g.register_command("CHANGE_TOOL", self.cmd_CHANGE_TOOL)
         for lane in self.lanes.values():          # TcmdAssign: T<n> for a lane with map:
-            g.register_command(lane.map, lambda gcmd, l=lane: self.CHANGE_TOOL(l))
+            g.register_command(lane.map, lambda gcmd, l=lane: self.CHANGE_TOOL(l, **self._kw(gcmd)))
+
+    @staticmethod
+    def _kw(gcmd):
+        return {"gcmd": gcmd} if NEW_AFC else {}
 
     def ready(self):
         # AFC's klippy:ready, here after the bridge's: AFC takes M104/M109
@@ -571,22 +691,37 @@ class AFC:
         lane = gcmd.get("LANE", None)
         if lane is None:
             raise GError("AFC CHANGE_TOOL: LANE= needed")
-        self.CHANGE_TOOL(self.lanes[lane])
+        self.CHANGE_TOOL(self.lanes[lane], **self._kw(gcmd))
 
     def save_vars(self):
         pass
 
-    def CHANGE_TOOL(self, cur_lane, purge_length=None, restore_pos=True, new_extruder_temp=None):
-        LOG.append("AFC CHANGE_TOOL ran")
+    if NEW_AFC:
+        def CHANGE_TOOL(self, cur_lane, purge_length=None, restore_pos=True, new_extruder_temp=None, *, gcmd):
+            LOG.append("AFC CHANGE_TOOL ran")
 
-    def TOOL_LOAD(self, cur_lane, purge_length=None, set_start_time=False):
-        LOG.append("AFC TOOL_LOAD ran")
+        def TOOL_LOAD(self, cur_lane, purge_length=None, set_start_time=False, load_to_gears=False,
+                      restore_temp=True, *, gcmd):
+            LOG.append("AFC TOOL_LOAD ran")
 
-    def TOOL_UNLOAD(self, cur_lane, set_start_time=True, force_unload=False):
-        LOG.append("AFC TOOL_UNLOAD ran")
+        def TOOL_UNLOAD(self, cur_lane, set_start_time=True, force_unload=False, restore_temp=True, *, gcmd):
+            LOG.append("AFC TOOL_UNLOAD ran")
 
-    def LANE_UNLOAD(self, cur_lane, gcmd=None):     # AFC DEV's signature
-        LOG.append("AFC LANE_UNLOAD %s%s" % (cur_lane.name, " gcmd" if gcmd is not None else ""))
+        def LANE_UNLOAD(self, cur_lane, gcmd):
+            afc_ctx(self.printer.gcode, "LANE_UNLOAD", gcmd)
+            LOG.append("AFC LANE_UNLOAD %s gcmd" % cur_lane.name)
+    else:
+        def CHANGE_TOOL(self, cur_lane, purge_length=None, restore_pos=True, new_extruder_temp=None):
+            LOG.append("AFC CHANGE_TOOL ran")
+
+        def TOOL_LOAD(self, cur_lane, purge_length=None, set_start_time=False):
+            LOG.append("AFC TOOL_LOAD ran")
+
+        def TOOL_UNLOAD(self, cur_lane, set_start_time=True, force_unload=False):
+            LOG.append("AFC TOOL_UNLOAD ran")
+
+        def LANE_UNLOAD(self, cur_lane, gcmd=None):     # AFC DEV's signature
+            LOG.append("AFC LANE_UNLOAD %s%s" % (cur_lane.name, " gcmd" if gcmd is not None else ""))
 
 
 # ---- INDX fakes -----------------------------------------------------------
@@ -922,7 +1057,8 @@ def run_all():
     check("ready: on, with INDX's manager registration", b.enabled)
     check("ready: a correct AFC config has no warnings", not b.warnings, b.warnings)
     check("ready: AFC's enums found through the lane's class", b.enums[0] is SpeedMode)
-    check("ready: AFC's methods redirected", afc.CHANGE_TOOL == b._afc_change_tool and afc.TOOL_LOAD == b._afc_tool_load)
+    check("ready: AFC's methods redirected", all(n in vars(afc) for n in ("CHANGE_TOOL", "TOOL_LOAD", "TOOL_UNLOAD", "LANE_UNLOAD"))
+          and b.orig["CHANGE_TOOL"].__func__ is AFC.CHANGE_TOOL)
     check("ready: M104/M109 are the bridge's again after AFC took them at its ready",
           g.ready_gcode_handlers["M104"] is b.temp_fns["M104"] and g.ready_gcode_handlers["M109"] is b.temp_fns["M109"])
     check("ready: the bridge's commands all in place", b._commands_state() == [], b._commands_state())
@@ -1057,7 +1193,7 @@ def run_all():
     check("AFC's CHANGE_TOOL LANE=lane4 -> T3", sv["active_tool"] == 3, LOG)
     del LOG[:]
     g.locked += 1
-    afc.CHANGE_TOOL(afc.lanes["lane1"], new_extruder_temp=230)
+    afc.CHANGE_TOOL(afc.lanes["lane1"], new_extruder_temp=230, **afc_kw(g))
     g.locked -= 1
     check("AFC's change with a temperature passes TEMP=", "run _INDX_CHANGE_TOOL TOOL=0 TEMP=230 KEEP_F=1" in LOG, LOG)
 
@@ -1542,14 +1678,14 @@ def run_all():
     g = p.gcode
     p.objects["save_variables"].allVariables.update({"t0_material": "PLA"})
     g.locked += 1
-    afc.LANE_UNLOAD(afc.lanes["lane1"])
+    afc.LANE_UNLOAD(afc.lanes["lane1"], **afc_kw(g))
     check("eject: refused while the tool still has the filament", any("still has" in l for l in LOG) and "AFC LANE_UNLOAD lane1" not in LOG, LOG)
-    afc.LANE_UNLOAD(afc.lanes["lane2"])
-    check("eject: an empty tool's lane ejects as AFC does", "AFC LANE_UNLOAD lane2" in LOG, LOG)
+    afc.LANE_UNLOAD(afc.lanes["lane2"], **afc_kw(g))
+    check("eject: an empty tool's lane ejects as AFC does", any(l.startswith("AFC LANE_UNLOAD lane2") for l in LOG), LOG)
     # AFC DEV's cmd_LANE_UNLOAD calls self.LANE_UNLOAD(cur_lane, gcmd), and
     # passes gcmd= (and load_to_gears=, restore_temp=) to the others
     del LOG[:]
-    afc.LANE_UNLOAD(afc.lanes["lane2"], object())
+    afc.LANE_UNLOAD(afc.lanes["lane2"], Gcmd(g, "LANE_UNLOAD LANE=lane2") if NEW_AFC else object())
     check("eject from AFC DEV (gcmd passed by position): no TypeError, gcmd handed on", "AFC LANE_UNLOAD lane2 gcmd" in LOG, LOG)
     for call in (lambda: afc.TOOL_LOAD(afc.lanes["lane9"] if "lane9" in afc.lanes else Lane(afc, p, "lane9", "T9", afc.ext), 0, False, False, True, object()),
                  lambda: afc.TOOL_UNLOAD(Lane(afc, p, "lane9", "T9", afc.ext), True, False, True, object())):
@@ -1560,8 +1696,8 @@ def run_all():
             emsg = str(e)
         check("AFC DEV's extra TOOL_LOAD/TOOL_UNLOAD arguments by position: no TypeError", emsg is None, emsg)
     del LOG[:]
-    afc.TOOL_LOAD(afc.lanes["lane2"])
-    afc.TOOL_UNLOAD(afc.lanes["lane2"])
+    afc.TOOL_LOAD(afc.lanes["lane2"], **afc_kw(g))
+    afc.TOOL_UNLOAD(afc.lanes["lane2"], **afc_kw(g))
     g.locked -= 1
     check("AFC's Load and Unload buttons run the bridge's, never AFC's own",
           "feed T1 following=lane2" in LOG and any(l.startswith("lane_move lane2") for l in LOG)
@@ -1790,6 +1926,25 @@ def version_strings():
 
 version_strings()
 
+
+def afc_contexts():
+    """AFC v1.3.0: what each AFC call got. A wrong one already failed where it
+    was made (afc_ctx); here: each kind of caller passes its own."""
+    seen = set(CTX)
+    check("AFC 1.3: the ram (a bridge command) passes the command's gcmd", ("load_then_home", "gcmd") in seen, sorted(seen))
+    check("AFC 1.3: lane moves of a bridge command pass its gcmd", ("move_to", "gcmd") in seen, sorted(seen))
+    check("AFC 1.3: syncs from INDX's events (inside an INDX command) pass sub_command",
+          ("sync_to_extruder", "sub_command") in seen and ("unsync_to_extruder", "sub_command") in seen, sorted(seen))
+    check("AFC 1.3: handle_activate_extruder gets its context", any(k[0] == "handle_activate_extruder" for k in seen), sorted(seen))
+    check("AFC 1.3: a runout's context from AFC (callback) is handed back to AFC's own handler",
+          ("_perform_pause_runout", "callback") in seen, sorted(seen))
+    check("AFC 1.3: AFC_error gets a context", any(k[0] == "AFC_error" for k in seen), sorted(seen))
+    check("AFC 1.3: nothing waited on its own lock", not any(l.startswith("DEADLOCK") for l in ALL_LOG), [l for l in ALL_LOG if l.startswith("DEADLOCK")])
+
+
+if NEW_AFC:
+    afc_contexts()
+
 # ---- the same against INDX's real indx_remap.py ----------------------------
 real = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("INDX_REMAP_PY", "")
 if real:
@@ -1808,5 +1963,13 @@ if real:
 else:
     print("\n(give the path of INDX's klipper_extras/indx_remap.py to run the spool join tests against it too)")
 
-print("\n%s" % ("all ok" if not FAILS else "%d FAILED: %s" % (len(FAILS), "; ".join(FAILS))))
-sys.exit(1 if FAILS else 0)
+print("\n%s%s" % ("AFC v1.3.0 fakes: " if NEW_AFC else "", "all ok" if not FAILS else "%d FAILED: %s" % (len(FAILS), "; ".join(FAILS))))
+rc = 1 if FAILS else 0
+if not os.environ.get("INDX_BRIDGE_TEST_AFC"):
+    # the same again against AFC v1.3.0's signatures (see NEW_AFC)
+    import subprocess
+    print("\n=== again with AFC v1.3.0's signatures (INDX_BRIDGE_TEST_AFC=1.3)")
+    sys.stdout.flush()
+    rc |= subprocess.run([sys.executable, os.path.abspath(__file__)] + sys.argv[1:],
+                         env=dict(os.environ, INDX_BRIDGE_TEST_AFC="1.3")).returncode
+sys.exit(rc)
