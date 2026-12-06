@@ -94,5 +94,31 @@ check("an AFC requiring an argument the bridge does not pass: FAIL naming it",
       any("FAIL" in l and "load_then_home" in l and "purge_mode" in l for l in lines)
       and any("FAIL" in l and "lane_tool_unloaded" in l and "color" in l for l in lines), lines)
 
+
+
+def run_scan(bridge_src):
+    """check_compat's scan for AFC methods that require a context, against a
+    stand-in AFC_lane.py and a stand-in bridge."""
+    with tempfile.TemporaryDirectory() as d:
+        k = os.path.join(d, "kalico")
+        os.makedirs(os.path.join(k, "klippy", "extras"))
+        with open(os.path.join(k, "klippy", "extras", "AFC_lane.py"), "w") as f:
+            f.write("class AFCLane:\n"
+                    "    def set_tool_loaded(self, normal_toolchange=False, *, gcmd):\n        pass\n"
+                    "    def do_enable(self, enable):\n        pass\n")
+        b = os.path.join(d, "bridge.py")
+        with open(b, "w") as f:
+            f.write(bridge_src)
+        out = subprocess.run([sys.executable, "-I", CHECK, "--klipper", k, "--config", os.path.join(d, "cfg"), "--bridge", b],
+                             capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if "command context" in line]
+
+
+lines = run_scan("want.set_tool_loaded(normal_toolchange=True)\nlane.do_enable(True)\n")
+check("a direct call to an AFC method that requires gcmd (0.3.9's set_tool_loaded): FAIL naming it",
+      any("FAIL" in l and "set_tool_loaded" in l for l in lines), lines)
+lines = run_scan("self._afc(want.set_tool_loaded, normal_toolchange=True)\nlane.do_enable(True)\n")
+check("the same call through _afc(): ok", any(l.startswith("  ok") for l in lines) and not any("FAIL" in l for l in lines), lines)
+
 print("all ok" if not fails else "%d FAILED" % fails)
 sys.exit(1 if fails else 0)

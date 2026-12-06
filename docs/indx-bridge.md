@@ -4,9 +4,9 @@
 
 Box Turtle lanes feed INDX tools, one lane per tool (four of each in this guide's examples). INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.9, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
+Version 0.3.10, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
 
-**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC (both its older methods and v1.3.0's, which take a command context) and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py` runs everything once per AFC version: 331 checks, 373 with INDX's file). Go through the Test Plan before a real print.
+**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC (both its older methods and v1.3.0's, which take a command context) and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py` runs everything once per AFC version: 334 checks, 376 with INDX's file). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -176,7 +176,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.9. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.10. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -251,7 +251,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.9`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.10`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |

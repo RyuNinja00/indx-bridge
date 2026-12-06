@@ -34,6 +34,8 @@ def find_klipper():
 p = argparse.ArgumentParser(description="Check the installed INDX, AFC and Kalico for every name the INDX Bridge uses.")
 p.add_argument("--klipper", default=None, help="the Klipper/Kalico folder (default: found as install.sh finds it)")
 p.add_argument("--config", default=os.path.expanduser("~/printer_data/config"), help="the printer's config folder")
+p.add_argument("--bridge", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "klipper_extras", "indx_bridge.py"),
+               help="the bridge module to check (default: this repository's)")
 a = p.parse_args()
 if a.klipper is None:
     a.klipper = find_klipper()
@@ -167,6 +169,8 @@ BRIDGE_CALLS = {
     "sync_to_extruder": (("AFC_lane.py", "AFC_stepper.py"), 0, {"gcmd"}),
     "unsync_to_extruder": (("AFC_lane.py", "AFC_stepper.py"), 0, {"gcmd"}),
     "do_enable": (("AFC_lane.py", "AFC_stepper.py"), 1, set()),
+    "set_tool_loaded": (("AFC_lane.py",), 0, {"normal_toolchange", "gcmd"}),
+    "set_tool_unloaded": (("AFC_lane.py",), 0, {"normal_toolchange", "gcmd"}),
     "get_toolhead_endstop": (("AFC_lane.py", "AFC_stepper.py"), 0, set()),
     "get_toolhead_pre_sensor_state": (("AFC_lane.py", "AFC_stepper.py"), 0, set()),
     "load_then_home": (("AFC_unit.py",), 4, {"gcmd"}),
@@ -214,6 +218,45 @@ for meth, (files, npos, kws) in sorted(BRIDGE_CALLS.items()):
         print("  warn  AFC's %s not found in %s" % (meth, " or ".join(files)))
 if not args_bad:
     print("  ok    AFC requires no argument the bridge does not pass (%d methods it calls)" % len(BRIDGE_CALLS))
+
+# Not only the table above: every method of a Box Turtle's AFC classes that
+# requires a command context (gcmd, no default) must reach AFC through the
+# bridge's _afc(), which passes one. A direct call (lane.set_tool_loaded())
+# stops Klipper the first time it runs. Read from the bridge's own source, so
+# a call added later is checked too.
+bridge_src = read(a.bridge)
+direct = set(re.findall(r"\.([A-Za-z_][A-Za-z0-9_]*)\(", bridge_src))
+routed = set(re.findall(r"_afc\([A-Za-z_][A-Za-z0-9_.]*\.([A-Za-z_][A-Za-z0-9_]*)", bridge_src))
+needs_ctx = {}
+for fn in ("AFC_lane.py", "AFC_stepper.py", "AFC_unit.py", "AFC_functions.py", "AFC_error.py"):
+    f = find(fn)
+    if f is None:
+        continue
+    if f not in asts:
+        try:
+            asts[f] = ast.parse(read(f))
+        except SyntaxError:
+            asts[f] = None
+    if asts[f] is None:
+        continue
+    for node in ast.walk(asts[f]):
+        if isinstance(node, ast.FunctionDef):
+            args = node.args
+            pos = args.posonlyargs + args.args
+            req = [x.arg for x in pos[:len(pos) - len(args.defaults)]]
+            req += [x.arg for x, d in zip(args.kwonlyargs, args.kw_defaults) if d is None]
+            if "gcmd" in req:
+                needs_ctx.setdefault(node.name, fn)
+if bridge_src and needs_ctx:
+    called = sorted(n for n in needs_ctx if n in direct and n not in routed)
+    if called:
+        for n in called:
+            bad += 1
+            print("  FAIL  AFC's %s (%s) requires a command context (gcmd) and the bridge calls it directly: update the bridge"
+                  % (n, needs_ctx[n]))
+    else:
+        print("  ok    the bridge passes a command context to every AFC method that requires one (%d in this AFC)"
+              % len(needs_ctx))
 t = read(os.path.join(a.klipper, "klippy", "extras", "filament_switch_sensor.py"))
 check("Klipper sends filament:runout (Kalico does; INDX's spool join hears the lanes' sensors with it)", t, [r"filament:runout"], fatal=False)
 t = read(os.path.join(a.klipper, "klippy", "gcode.py"))

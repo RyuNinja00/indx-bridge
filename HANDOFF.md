@@ -2,15 +2,16 @@
 
 Where the bridge stands, for the next session.
 
-## Current state (0.3.9, 2026-12-06)
+## Current state (0.3.10, 2026-12-06)
 
 - Checked against the INDX Suite public beta (`suite-beta` branch of BondtechAB/INDX, commit bf0e4f4), which replaces the closed beta zips. Still API 1.3; no bridge behavior changed.
-- Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` runs everything twice: against older AFC's methods (162 checks, 183 with the suite's `indx_remap.py`) and again by itself with `INDX_BRIDGE_TEST_AFC=1.3`, AFC v1.3.0's signatures (169, 190). Total 331 / 373. `python3 tests/test_check_compat.py` for the install check.
+- Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` runs everything twice: against older AFC's methods (163 checks, 184 with the suite's `indx_remap.py`) and again by itself with `INDX_BRIDGE_TEST_AFC=1.3`, AFC v1.3.0's signatures (171, 192). Total 334 / 376. `python3 tests/test_check_compat.py` for the install check.
 - Install check against the suite: copy its `klipper_extras/*.py` into `<dir>/klippy/extras/` and its `macros/*.cfg` into `<dir2>/indx/`, then `python3 tools/check_compat.py --klipper <dir> --config <dir2>`. All INDX lines pass; AFC and Kalico lines need a real install.
 - 0.3.6 fixed the `version:` INDX reports (was stuck at 0.3.2); a test keeps it equal to `VERSION`.
 - 0.3.7: review for the public release (docs, install check finds Kalico itself, LICENSE). `check_compat.py` passed in full against real Kalico d13618c + AFC DEV bc914b1 + the suite: build a folder with Kalico's `klippy/`, AFC's `extras/*.py` in `klippy/extras/` and INDX's `klipper_extras/*.py` in `klippy/plugins/`.
 - 0.3.8: AFC v1.3.0 (main) replaces the DEV requirement. Watch for Kalico taking Klipper f7e0207c4 (`cartesian_stepper_alloc` with three doubles in `klippy/chelper/__init__.py`): check_compat FAILs any AFC without `_alloc_x_stepper_kinematics` then. Tests: `python3 tests/test_check_compat.py` (stand-in installs in a temp folder).
 - 0.3.9: AFC v1.3.0 (PR #912, DEV from bc914b1) requires a command context (gcmd) on move_to, move_advanced, sync/unsync_to_extruder, load_then_home, lane_tool_unloaded, AFC_error, handle_activate_extruder (also eventtime), and passes one to the methods the bridge replaces (CHANGE_TOOL, TOOL_LOAD, TOOL_UNLOAD, LANE_UNLOAD, the lane runout handlers). Every AFC call goes through `_afc()`, which passes `self.ctx`'s context only where AFC requires it (no default). The context: a bridge command's gcmd (`_in_cmd`, `_wrap_cmd`), `sub_command` in INDX events with the lock held (`_in_event`), `callback` otherwise, AFC's own where AFC calls the bridge (`_from_afc`, `_lane_runout`). `check_compat.py` now reads the required arguments of every AFC method the bridge calls (`BRIDGE_CALLS`): keep that table in step with the bridge's calls.
+- 0.3.10: 0.3.9 missed set_tool_loaded/set_tool_unloaded (its sweep only looked at calls on variables named lane/cur_lane/...; these were on `want`/`cur`). check_compat now also scans the bridge's own source (`--bridge`) for any direct call to a Box Turtle AFC method that requires gcmd, so a call missed by hand is caught on the printer. The stand-ins' signatures are still kept by hand: when AFC changes, compare every method name the bridge calls (direct calls, `_afc(x.name`, getattr strings) against AFC's defs for required arguments, across old and new AFC.
 - The repository is public. Keep the version in three places in step (`VERSION`, `macros/indx_bridge.cfg` `version:`, the guide's `indx_bridge x.y.z`); the tests check it.
 
 ## Public suite: things to watch
