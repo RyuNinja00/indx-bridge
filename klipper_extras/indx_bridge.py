@@ -67,7 +67,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.9"
+VERSION = "0.3.10"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")
@@ -698,12 +698,12 @@ class IndxBridge:
             return
         if cur is not None:
             self._afc(cur.unsync_to_extruder)
-            cur.set_tool_unloaded(normal_toolchange=True)
+            self._afc(cur.set_tool_unloaded, normal_toolchange=True)
             if cur.prep_state and cur.load_state:
                 # still in its tool, parked: a loaded lane for AFC, not an empty one
                 cur.status = self.enums[2].LOADED
         if want is not None:
-            want.set_tool_loaded(normal_toolchange=True)
+            self._afc(want.set_tool_loaded, normal_toolchange=True)
         fn = f.handle_activate_extruder
         if _has_param(fn, "eventtime"):
             # AFC v1.3.0: (eventtime, gcmd), called with 0 by AFC itself
@@ -963,6 +963,14 @@ class IndxBridge:
             raise self.gcode.error("INDX Bridge: %s cannot ram: [AFC] homing_enabled and home_to_tool must be True" % lane.name)
         if not lane.load_state:
             raise self.gcode.error("INDX Bridge: %s has no filament at its load sensor: insert the spool first" % lane.name)
+        # The ram stops on the advance switch: closed before the lane has
+        # pushed anything, AFC's homing "reaches" the gears at once and the
+        # load would go on with the filament still in the tube
+        if lane.get_toolhead_pre_sensor_state():
+            raise self.gcode.error("INDX Bridge: %s's buffer shows its advance switch closed before the push, so the ram cannot tell "
+                                   "when the filament reaches T%d's gears. The buffer is compressed (a snag or a stopped load can "
+                                   "leave it so) or wired wrong: free its slide, check with QUERY_BUFFER, then load again. Nothing moved."
+                                   % (lane.name, d))
         # 1. The empty tool onto the head first: filament pushed into a docked
         #    tool's gears is a misload for INDX
         self._pickup_empty(d, "ramming")

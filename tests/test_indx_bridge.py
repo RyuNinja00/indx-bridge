@@ -534,11 +534,26 @@ class Lane(BaseLane):
     def _unsync(self):
         self._synced_to_extruder = self.kl_synced = False
 
-    def set_tool_loaded(self, normal_toolchange=False):
+    if NEW_AFC:
+        def set_tool_loaded(self, normal_toolchange=False, *, gcmd):
+            afc_ctx(self.printer.gcode, "set_tool_loaded", gcmd)
+            self._set_tool_loaded()
+
+        def set_tool_unloaded(self, normal_toolchange=False, *, gcmd):
+            afc_ctx(self.printer.gcode, "set_tool_unloaded", gcmd)
+            self._set_tool_unloaded()
+    else:
+        def set_tool_loaded(self, normal_toolchange=False):
+            self._set_tool_loaded()
+
+        def set_tool_unloaded(self, normal_toolchange=False):
+            self._set_tool_unloaded()
+
+    def _set_tool_loaded(self):
         self.tool_loaded, self.status = True, AFCLaneState.TOOLED
         self.extruder_obj.lane_loaded = self.name
 
-    def set_tool_unloaded(self, normal_toolchange=False):
+    def _set_tool_unloaded(self):
         self.tool_loaded, self.status = False, AFCLaneState.NONE
         self.extruder_obj.lane_loaded = None
 
@@ -1384,6 +1399,17 @@ def run_all():
         emsg = str(e)
     check("calibrate with the advance switch closed at rest: refused before any move",
           emsg is not None and "advance switch closed" in emsg and not any(l.startswith("lane_") for l in LOG), (emsg, LOG))
+    # the same on a load: a buffer left compressed (the user's printer, after
+    # a snag) made AFC's homing "reach" the gears at 0 mm
+    del LOG[:]
+    try:
+        g.cmd("INDX_BRIDGE_LOAD LANE=lane3 TYPE=PLA")
+        emsg = None
+    except GError as e:
+        emsg = str(e)
+    check("load with the advance switch closed before the push: refused, nothing moved, no pickup",
+          emsg is not None and "advance switch closed before the push" in emsg
+          and not any(l.startswith("lane_") or l.startswith("ram ") or "INDX_CHANGE_TOOL" in l for l in LOG), (emsg, LOG))
     afc.lanes["lane3"].adv_at_rest = False
     afc.lanes["lane4"].load_state = False
     del LOG[:]
@@ -1939,6 +1965,8 @@ def afc_contexts():
     check("AFC 1.3: a runout's context from AFC (callback) is handed back to AFC's own handler",
           ("_perform_pause_runout", "callback") in seen, sorted(seen))
     check("AFC 1.3: AFC_error gets a context", any(k[0] == "AFC_error" for k in seen), sorted(seen))
+    check("AFC 1.3: AFC's tool loaded/unloaded record gets a context (a loaded tool picked up or parked)",
+          any(k[0] == "set_tool_loaded" for k in seen) and any(k[0] == "set_tool_unloaded" for k in seen), sorted(seen))
     check("AFC 1.3: nothing waited on its own lock", not any(l.startswith("DEADLOCK") for l in ALL_LOG), [l for l in ALL_LOG if l.startswith("DEADLOCK")])
 
 

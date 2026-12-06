@@ -10,7 +10,7 @@ A Klipper (Kalico) extension that lets an [AFC](https://github.com/AFCProject/AF
 - INDX's spool join hears the Box Turtle's sensors
 - An install check (`tools/check_compat.py`) to run after any INDX, AFC or Kalico update
 
-**Status:** 0.3.9, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
+**Status:** 0.3.10, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
 
 ## Requirements
 

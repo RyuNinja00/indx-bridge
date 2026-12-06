@@ -2,6 +2,17 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.10
+
+**Fixes the next shutdown on a load with AFC v1.3.0 (and DEV from bc914b1), which 0.3.9 missed. Update before loading a tool.**
+
+- **Shutdown after the ram:** `Internal error on command:"LOAD_FILAMENT"`, `AFCLane.set_tool_loaded() missing 1 required keyword-only argument: 'gcmd'`. 0.3.9 passed AFC's command context to every AFC method it found, but missed `set_tool_loaded` and `set_tool_unloaded` (AFC's record of which lane is in the tool on the head). They are called when the lane sync moves to a loaded tool: after every ram, and at every pickup or park of a loaded tool. Both now get the context.
+- **The install check finds such calls by itself:** besides its table of methods, it now reads the bridge's own source and fails on any direct call to a Box Turtle AFC method that requires a command context. Against AFC 1.2.20 and 1.3.0 it fails 0.3.9 on exactly these two, and passes 0.3.10. 0.3.9's own check only knew the methods in its table, which came from the same incomplete search.
+- **A load now refuses when the buffer's advance switch is already closed before the push.** The ram stops on that switch, so a buffer left compressed (here, after a snag at the tool's inlet and an eject) made AFC's homing "reach" the gears at once, and the load would have gone on with the filament still in the tube. The load stops before anything moves and says so; `INDX_BRIDGE_CALIBRATE` already did this.
+- Tests: the stand-ins take v1.3.0's signatures for these two methods (0.3.9 fails with the printer's exact error), a test for the closed-at-rest load, and two for the new install-check scan. 334 checks, 376 with INDX's `indx_remap.py`.
+
+**On the printer:** `FIRMWARE_RESTART`, then `INDX_BRIDGE_STATUS`. The load stopped after the ram, before INDX's load: T0 is on the head with no filament in its gears, and lane1's filament may be partway down the tube. Bring it back with `LANE_UNLOAD LANE=lane1`, check the buffer's slide moves freely and its advance switch reads open (`QUERY_BUFFER`), update the bridge, then load again.
+
 ## 0.3.9
 
 **Fixes a shutdown on every load with AFC v1.3.0 (and AFC DEV from bc914b1, mid-November 2026). Update before loading a tool.**
