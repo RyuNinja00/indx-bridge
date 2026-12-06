@@ -123,7 +123,27 @@ if st:
         else:
             bad += 1
             print("  FAIL  AFC's homing moves call manual_home without gcmd, which this Kalico requires: every AFC homing move "
-                  "fails (\"Error occurred when trying to home to ...\"). Update AFC to its DEV branch, which has the fix")
+                  "fails (\"Error occurred when trying to home to ...\"). Update AFC to v1.3.0 or newer, which has the fix")
+# Klipper f7e0207c4 changed cartesian_stepper_alloc from one axis letter to
+# three coefficients. An AFC that still calls it the old way stops Klipper at
+# start (every lane motor is set up with it). AFC v1.3.0 handles both. Kalico
+# had not taken the change as of December 2026: this catches it the day it
+# does, before the restart.
+ch = read(os.path.join(a.klipper, "klippy", "chelper", "__init__.py"))
+if st and ch:
+    m = re.search(r"cartesian_stepper_alloc\(([^)]*)\)", ch)
+    if m and m.group(1).count(",") >= 2:
+        if "cartesian_stepper_alloc(b'x')" in st.replace('"', "'") and "_alloc_x_stepper_kinematics" not in st:
+            bad += 1
+            print("  FAIL  This Klipper sets up stepper motion the new way (cartesian_stepper_alloc with three "
+                  "coefficients) and this AFC only knows the old one: Klipper will not start with it. Update AFC "
+                  "to v1.3.0 or newer before restarting")
+        else:
+            print("  ok    AFC sets up its lane motors the way this Klipper expects (cartesian_stepper_alloc)")
+t = src("AFC.py", fatal=False)
+v = re.search(r"^AFC_VERSION\s*=\s*[\"']([^\"']+)", t or "", re.M)
+if v:
+    print("  note  AFC %s" % v.group(1))
 t = src("AFC_error.py")
 if t:
     check("AFC pause and resume (AFC_error.py)", t, [r"def cmd_AFC_PAUSE", r"def cmd_AFC_RESUME", r"AFC_RENAME_PAUSE_NAME",
@@ -163,6 +183,6 @@ if not os.path.exists(os.path.join(a.config, "indx", "ext", "indx_bridge.cfg")):
     warn += 1
     print("  warn  %s/indx/ext/indx_bridge.cfg is missing: run install.sh" % a.config)
 
-print("%s (%d failed, %d warnings)" % ("Do NOT print with the bridge until the failed lines are sorted: update the bridge" if bad else
+print("%s (%d failed, %d warnings)" % ("Do NOT print with the bridge until the failed lines are sorted. Each says what to do; a name the bridge uses that is gone means waiting for a bridge update (or going back to the INDX or AFC you had)" if bad else
                                        "The names the bridge uses are all there" if not warn else "Usable; read the warnings", bad, warn))
 sys.exit(1 if bad else 0)

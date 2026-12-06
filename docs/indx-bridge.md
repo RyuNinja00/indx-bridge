@@ -4,7 +4,7 @@
 
 Box Turtle lanes feed INDX tools, one lane per tool (four of each in this guide's examples). INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.7, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (bc914b1, December 2026; 1e400e2 from November works too) and current Kalico.
+Version 0.3.8, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
 
 **Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py`: 162 checks, 183 with INDX's file). Go through the Test Plan before a real print.
 
@@ -88,7 +88,11 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 ## Requirements
 
 - **INDX Suite on Kalico** (INDX's `install.sh`, not `--macros-only`). The public beta (`git clone -b suite-beta https://github.com/BondtechAB/INDX.git ~/INDX-Suite`, then `bash ~/INDX-Suite/install.sh`) is recommended; the closed betas beta.15, beta.12.1, beta.11, beta.7, beta.6 and beta.5 work.
-- **AFC's DEV branch** on current Kalico. AFC main (5ea84ea, August 2026) does not pass the `gcmd` argument that Kalico's `manual_home` now requires, so every AFC homing move fails on current Kalico: loads, unloads, the ram and the calibration all stop with `Error occurred when trying to home to ...`. AFC DEV has the fix. The install check tests for this.
+- **AFC v1.3.0 or newer**, from its normal install (the main branch). Older AFC releases break on current Kalico, or will:
+  - Before v1.3.0, AFC main did not pass the `gcmd` argument that Kalico's `manual_home` now requires, so every AFC homing move fails: loads, unloads, the ram and the calibration all stop with `Error occurred when trying to home to ...`. AFC DEV builds from November 2026 on have this fix too.
+  - In December 2026 Klipper changed how motors set up their motion (commit f7e0207c4), Kalico had not taken it over yet, but is likely to. AFC v1.3.0 works either way; an older AFC will stop Klipper at start once Kalico has it.
+
+  The install check tests for both.
 - **Hardware:** each lane's outlet runs straight to its own tool, with no hub merging lanes, and a buffer per lane between the Box Turtle and the tool. Use 2 mm inside-diameter tube from each buffer to its tool: in a wider tube (3 mm) the tip wanders off-center over a long run and can catch at the tool's inlet, which stops the push short of the gears. Any buffer AFC drives with two switches works (a TurtleNeck, or the N3MI-DG Lane-Buffer that mounts in the Box Turtle's rear skirt). Four buffers are eight switch inputs.
 - **Your INDX working on its own first:** `INDX_SETUP` finished, docks measured, every tool changing correctly with nothing loaded.
 
@@ -104,15 +108,15 @@ cp -a ~/printer_data/config ~/printer_data/config.before-indx-bridge
 
 **2. Install and check INDX first.** The INDX Suite full install (see Requirements). Make sure INDX changes every tool correctly before going further.
 
-**3. Install AFC** with its own installer if it is not there yet, on its DEV branch (see Requirements), and set up the Box Turtle as a unit. To move an installed AFC to DEV, unload every lane first (AFC asks for that before any update), then (its repository folder is usually `~/AFC-Klipper-Add-On`):
+**3. Install AFC** with its own installer if it is not there yet (v1.3.0 or newer, see Requirements), and set up the Box Turtle as a unit. To update an installed AFC, unload every lane first (AFC asks for that before any update), then (its repository folder is usually `~/AFC-Klipper-Add-On`):
 
 ```sh
 cd ~/AFC-Klipper-Add-On
-git remote set-branches --add origin DEV && git fetch origin DEV
-git checkout -B DEV origin/DEV
-./update-afc.sh -b DEV
+./update-afc.sh -b main
 sudo systemctl restart klipper
 ```
+
+`-b main` also moves an AFC that was put on its DEV branch (as earlier versions of this guide said) back to main. Staying on DEV works too, as long as it is v1.3.0 or newer.
 
 **4. Wire and set up one buffer per lane.** Each buffer has two switches. In AFC's terms:
 
@@ -172,7 +176,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.7. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.8. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -186,7 +190,7 @@ For each lane in turn: INDX picks up its empty tool, the lane feeds until its bu
 
 Watch the first lane. It moves at AFC's calibration speed (the lane's short-move speed), so a path of about 2 m takes a minute or two. If the switch never closes within 3000 mm, it stops, brings the filament back and says so: check the path, or add `MAX=4000`. To do one lane: `INDX_BRIDGE_CALIBRATE LANE=lane1` (or `TOOL=0`). To see the number without saving it, add `SAVE=0`. Calibrate a lane again whenever you change its tube.
 
-If AFC reports `Error occurred when trying to home to lane1_buffer`, AFC's homing move itself failed, before any measuring. The calibration stops there and leaves `dist_hub` alone; the filament may be partly down the tube, so bring it back with `LANE_UNLOAD LANE=lane1` or by hand. AFC writes the reason to `~/printer_data/logs/AFC.log`, after the line with `Homing start endstop=`. `manual_home() missing 1 required positional argument: 'gcmd'` there means AFC main on current Kalico: move AFC to DEV (install step 3).
+If AFC reports `Error occurred when trying to home to lane1_buffer`, AFC's homing move itself failed, before any measuring. The calibration stops there and leaves `dist_hub` alone; the filament may be partly down the tube, so bring it back with `LANE_UNLOAD LANE=lane1` or by hand. AFC writes the reason to `~/printer_data/logs/AFC.log`, after the line with `Homing start endstop=`. `manual_home() missing 1 required positional argument: 'gcmd'` there means an AFC older than v1.3.0 on current Kalico: update AFC (install step 3).
 
 **14. Work through the Test Plan below, in order,** before the first real print.
 
@@ -247,7 +251,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.7`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.8`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |
