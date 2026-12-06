@@ -10,17 +10,17 @@ A Klipper (Kalico) extension that lets an [AFC](https://github.com/AFCProject/AF
 - INDX's spool join hears the Box Turtle's sensors
 - An install check (`tools/check_compat.py`) to run after any INDX, AFC or Kalico update
 
-**Status:** 0.3.7, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
+**Status:** 0.3.8, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
 
 ## Requirements
 
 - **A buffer per lane, and one lane per tool.** Each lane needs its own buffer with an advance and a trailing switch (a TurtleNeck, or the [N3MI-DG Lane-Buffer](https://github.com/N3MI-DG/Lane-Buffer), which is what I use), and its own tube straight to its own tool. This is **not** for a stock Box Turtle with a hub that merges four lanes into one filament path.
 - **INDX Suite on Kalico** (INDX's full install, not `--macros-only`): the public beta (`suite-beta` branch) is recommended; the closed betas beta.15 and older work.
-- **AFC on its DEV branch.** AFC main fails every homing move on current Kalico.
+- **AFC v1.3.0 or newer** (its normal install, main branch). Older AFC fails on current Kalico.
 
 ## Install
 
-Read [the guide](docs/indx-bridge.md) first. Its install steps 1 to 5 (INDX, AFC on DEV, the buffers and the AFC settings) come before the bridge: the installer stops if INDX or AFC is not there. Then, on the printer:
+Read [the guide](docs/indx-bridge.md) first. Its install steps 1 to 5 (INDX, AFC, the buffers and the AFC settings) come before the bridge: the installer stops if INDX or AFC is not there. Then, on the printer:
 
 ```sh
 git clone https://github.com/RyuNinja00/indx-bridge ~/indx-bridge
@@ -46,7 +46,7 @@ sudo systemctl restart klipper
 | `macros/indx_bridge.cfg` | Its registration with INDX and its settings card (linked into INDX's `indx/ext` folder) |
 | `install.sh` | Installs, re-installs (`bash install.sh`) or removes (`bash install.sh remove`) |
 | `tools/check_compat.py` | Checks the installed INDX, AFC and Kalico for everything the bridge relies on |
-| `tests/test_indx_bridge.py` | Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` |
+| `tests/` | Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` and `python3 tests/test_check_compat.py` |
 | `docs/indx-bridge.md` | The guide: design, install, settings, commands, test plan |
 | `CHANGELOG.md` | What changed in each version, and what to do after updating |
 | `HANDOFF.md` | Notes for whoever works on the bridge next: state, how to check a new INDX beta |

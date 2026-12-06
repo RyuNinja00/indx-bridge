@@ -7,8 +7,8 @@
 # like Klipper, Kalico, AFC and INDX.
 #
 # Written against the INDX Suite public beta (suite-beta) and INDX v1.0-beta.15
-# (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC DEV (2026-11/12)
-# and current Kalico. tools/check_compat.py checks an install.
+# (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (DEV builds
+# from 2026-11 work too) and current Kalico. tools/check_compat.py checks an install.
 #
 # INDX does every tool change, load and unload. AFC drives the lanes:
 #
@@ -67,7 +67,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.7"
+VERSION = "0.3.8"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")

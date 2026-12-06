@@ -2,6 +2,14 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.8
+
+AFC released v1.3.0 (5 December 2026). No change to what the bridge does on the printer.
+
+- **AFC's DEV branch is no longer needed.** It was required because AFC main did not pass Kalico's `gcmd` to its homing moves. v1.3.0, AFC's normal install, has that fix, and `check_compat.py` passes in full against it with current Kalico and the INDX Suite public beta. The guide's requirements and install step 3 now ask for AFC v1.3.0 or newer, with `./update-afc.sh -b main` to update (it also moves a DEV install back to main). If you are on AFC DEV from November 2026 or later, nothing has to change: it is the same code.
+- **The install check warns before Klipper would fail to start.** Klipper (commit f7e0207c4) changed how motors set up their motion; AFC v1.3.0 handles both ways, older AFC only the old one. Kalico has not taken the change yet. When it does, an AFC older than 1.3.0 stops Klipper at start; the install check now fails with "Update AFC to v1.3.0 or newer before restarting" when it sees that pair. It also names the installed AFC version. New tests: `tests/test_check_compat.py`, which fails against 0.3.7's check.
+- The install check's closing line no longer says "update the bridge" for every failure: each failed line says what to do.
+
 ## 0.3.7
 
 A review of the code and every document for the public release. No change to what the bridge does on the printer.
