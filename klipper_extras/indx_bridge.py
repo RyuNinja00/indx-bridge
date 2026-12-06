@@ -67,7 +67,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.10"
+VERSION = "0.3.11"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")
@@ -980,10 +980,29 @@ class IndxBridge:
         self.gcode.respond_info("INDX Bridge: %s to T%d's gears (%.0f mm at most, until its buffer triggers)" % (lane.name, d, lane.dist_hub))
         lane.do_enable(True)
         homed, moved, warn = self._afc(lane.unit_obj.load_then_home, lane, lane.dist_hub, AA.DYNAMIC, lane.get_toolhead_endstop())
-        if warn == MW.ERROR or not lane.get_toolhead_pre_sensor_state():
+        if warn == MW.ERROR:
+            # AFC's homing move itself failed (AFC.log says why): another
+            # homing move to bring the lane back would most likely fail too
             lane.do_enable(False)
-            raise self.gcode.error("INDX Bridge: %s did not reach T%d's gears (moved %.0f mm, the buffer did not see the ram). "
-                                   "Check the path and dist_hub, then try again." % (lane.name, d, moved or 0.0))
+            raise self.gcode.error(
+                "INDX Bridge: AFC's homing move for %s failed during the push to T%d's gears (AFC.log, near 'Homing start "
+                "endstop=', says why). The filament may be partly down the tube: pull it back to the load sensor by hand, or "
+                "eject it with LANE_UNLOAD LANE=%s (that takes it out of the lane; feed it back in after). T%d is on the head, empty."
+                % (lane.name, d, lane.name, d))
+        if not lane.get_toolhead_pre_sensor_state():
+            # the buffer never saw the ram (a snag, a gap at the tool's inlet,
+            # dist_hub too short): the lane back to its load sensor, so the
+            # filament is not left partway down the tube
+            try:
+                self._lane_home(d)
+                back = "%s is back at its load sensor, ready to load again" % lane.name
+            except Exception as e:
+                lane.do_enable(False)
+                back = ("bringing %s back to its load sensor failed too (%s): pull the filament back by hand, or eject it with "
+                        "LANE_UNLOAD LANE=%s" % (lane.name, e, lane.name))
+            raise self.gcode.error("INDX Bridge: %s did not reach T%d's gears (moved %.0f mm, the buffer did not see the ram); %s. "
+                                   "Check the path (a snag at the tool's inlet, a tube not fully in its fitting) and dist_hub, "
+                                   "then try again." % (lane.name, d, moved or 0.0, back))
         relief = float(self._setting("ram_relief") or 0.0)
         if relief > 0:
             self._afc(lane.move_advanced, -relief, SM.SHORT)

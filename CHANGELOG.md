@@ -2,6 +2,13 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.11
+
+- **A load whose ram does not reach the gears pulls the lane back to its load sensor.** Before, it stopped with the filament partway down the tube (the lane's whole `dist_hub` pushed out), and the only way back was AFC's Eject (`LANE_UNLOAD`), which takes the filament all the way out of the lane. A filament left in the tube also made the next load refuse, its buffer still compressed. Now the message says the lane is back at its load sensor, and the next load starts from there once the path is clear. Typical causes, named in the message: a tip caught at the tool's inlet, a tube not fully in its fitting, `dist_hub` too short.
+- **When AFC's homing move itself fails during the ram** (an error, not just no trigger), nothing more moves, as in `INDX_BRIDGE_CALIBRATE`: another homing move would most likely fail the same way. The message points to `AFC.log` and says how to bring the filament back.
+- **The guide says what `LANE_UNLOAD` does:** AFC's Eject takes the filament out of the lane, past both its sensors; feed it back in afterwards. The calibration's troubleshooting said to "bring it back" with it.
+- Tests: a snag (the ram never reaches the gears) ends with the lane at its load sensor and the next load succeeding once the path is clear; a failed homing move makes no second one. 0.3.10 fails all three. 340 checks, 382 with INDX's `indx_remap.py`.
+
 ## 0.3.10
 
 **Fixes the next shutdown on a load with AFC v1.3.0 (and DEV from bc914b1), which 0.3.9 missed. Update before loading a tool.**
