@@ -2,6 +2,19 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.12
+
+Checked against the INDX Suite's sixth open beta update (`suite-beta`, commit 1aea913, 10 December 2026; the last check was bf0e4f4, 4 December). Extension API still 1.3; every event and command the bridge uses is still there, and its wrap of `INDX_LOAD_FILAMENT` chains with INDX's new one. Four fixes:
+
+- **A load with Z not homed (fourth update).** INDX's tool change now homes only X and Y, and its load then homes everything. The bridge pushes the lane between the two, so that full G28 came with the filament already at the gears: INDX would park the tool for the reference tool and pick it up again onto the filament, a misload. The bridge now homes before it pushes. (The INDX page's Load homes first itself and was not affected; `INDX_BRIDGE_LOAD`, AFC's Load and `LOAD_FILAMENT` were.)
+- **A load that stops in its feed** (`INDX_STOP` now ends a load, second update; also a feed that is not detected). INDX records the tool empty while its gears hold the filament. `INDX_BRIDGE_UNLOAD` then pulled the lane home against the closed gears; after `INDX_UNLOAD`, INDX's own advice, the lane stayed where it was and the next load skipped its push. The bridge now remembers such a load (`indx_bridge_fed` in INDX's saved variables, with the temperature): an unload goes through INDX first, hot, the lane goes home after either command, and AFC's Eject is refused until then.
+- **`INDX_STOP` during the lane's push** now ends the load once the push is over, before anything heats. The push itself is not cut short.
+- **`LOAD_FILAMENT RAM=1` into a tool recorded as loaded** no longer pushes the lane before INDX refuses the load. INDX wants `RELOAD=1` for that now.
+- Tests: 364 checks, 406 with INDX's `indx_remap.py`.
+- INDX's cold pull is fixed upstream (`F=2400`; see 0.3.5).
+
+After updating INDX: restart the Klipper service, not only `RESTART`.
+
 ## 0.3.11
 
 - **A load whose ram does not reach the gears pulls the lane back to its load sensor.** Before, it stopped with the filament partway down the tube (the lane's whole `dist_hub` pushed out), and the only way back was AFC's Eject (`LANE_UNLOAD`), which takes the filament all the way out of the lane. A filament left in the tube also made the next load refuse, its buffer still compressed. Now the message says the lane is back at its load sensor, and the next load starts from there once the path is clear. Typical causes, named in the message: a tip caught at the tool's inlet, a tube not fully in its fitting, `dist_hub` too short.
