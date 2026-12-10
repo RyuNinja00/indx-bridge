@@ -264,6 +264,8 @@ class Extruder:
 
 
 class Toolhead:
+    homed = "xyz"
+
     def __init__(self):
         self.ext = Extruder()
 
@@ -274,7 +276,7 @@ class Toolhead:
         return self.ext
 
     def get_status(self, t):
-        return {"max_velocity": 300.0, "homed_axes": "xyz"}
+        return {"max_velocity": 300.0, "homed_axes": self.homed}
 
 
 class GcodeMove:
@@ -1569,6 +1571,127 @@ def run_all():
           seq == ["spot T2", "ram lane3 900 buffer kl_synced=False", "feed T2 following=lane3"], seq)
     p, afc, api, remap, b = setup()
     check("before beta.15 (no _INDX_FIL_LOAD): no warning about it", not any("_INDX_FIL_LOAD" in w for w in b.warnings), b.warnings)
+
+    # ---- open beta (updates 1 to 6, December 2026) ----
+    def open_beta(p, afc):
+        """INDX's load: HOME=all (a full G28 once the load starts, if needed), a
+        load into a loaded tool refused without RELOAD=1, INDX_STOP."""
+        beta15(p, afc)
+        g, th, sv = p.gcode, p.objects["toolhead"], p.objects["save_variables"].allVariables
+        p.objects["indx_load_stop"] = object()
+        p.stop_asked = False
+
+        def g28(c):
+            act = sv.get("active_tool", -1)
+            p.indx.change(0)                      # the reference tool homes Z
+            th.homed = "xyz"
+            LOG.append("homed with T0 (T%s was on the head)" % act)
+        g.register_command("G28", g28)
+
+        def stop(c):
+            if c.get_int("CHECK", 0) and p.stop_asked:
+                p.stop_asked = False
+                raise GError("LOAD_FILAMENT: stopped by INDX_STOP after the pickup")
+        g.register_command("_INDX_LOAD_STOP", stop)
+        inner = g.register_command("_INDX_FIL_LOAD", None)
+
+        def load(c):
+            t = c.get_int("TOOL")
+            if sv.get("t%d_material" % t) not in (None, "", "NONE") and not c.get_int("RELOAD", 0):
+                raise GError("LOAD_FILAMENT: a load is for an empty tool. Nothing moved.")
+            if th.homed != "xyz":
+                g.run_script_from_command("G28")
+            inner(c)
+        g.register_command("_INDX_FIL_LOAD", load)
+        # filament_state only on a change (indx_api.py), none for a tool
+        # that was recorded empty already
+        ev = p.indx.ev
+        seen = {}
+
+        def filtered(e, **kw):
+            if e == "filament_state":
+                if seen.get(kw["tool"], 0) == kw["loaded"]:
+                    return
+                seen[kw["tool"]] = kw["loaded"]
+            ev(e, **kw)
+        p.indx.ev = filtered
+
+    for how in ("INDX_BRIDGE_LOAD LANE=lane3", "LOAD_FILAMENT TOOL=2 TYPE=PLA"):
+        p, afc, api, remap, b = setup(pre=open_beta)
+        p.objects["toolhead"].homed = "xy"
+        del LOG[:]
+        r = err(lambda: p.gcode.cmd(how))
+        seq = [l for l in LOG if l.startswith(("homed", "ram ", "feed "))]
+        check("open beta: %s with Z not homed homes before the ram, never with the filament at the gears" % how.split()[0],
+              r is None and len(seq) == 3 and seq[0].startswith("homed") and seq[1].startswith("ram lane3")
+              and seq[2] == "feed T2 following=lane3", (r, seq))
+    p, afc, api, remap, b = setup(pre=open_beta)
+    p.objects["save_variables"].allVariables["t2_material"] = "PLA"
+    del LOG[:]
+    r = err(lambda: p.gcode.cmd("LOAD_FILAMENT TOOL=2 TYPE=PLA RAM=1"))
+    check("open beta: RAM=1 into a tool recorded loaded: INDX refuses before the lane pushes",
+          r and "empty tool" in r and not any(l.startswith("ram ") for l in LOG), (r, LOG))
+    r = err(lambda: p.gcode.cmd("LOAD_FILAMENT TOOL=2 TYPE=PLA RAM=1 RELOAD=1"))
+    check("open beta: ... and RELOAD=1 rams and loads", r is None and any(l.startswith("ram lane3") for l in LOG), (r, LOG))
+    # INDX_STOP while the lane rams
+    p, afc, api, remap, b = setup(pre=open_beta)
+    unit = afc.lanes["lane3"].unit_obj
+    orig_ram = unit._load_then_home
+
+    def ram_and_stop(*a, **kw):
+        p.stop_asked = True
+        return orig_ram(*a, **kw)
+    unit._load_then_home = ram_and_stop
+    r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane3"))
+    check("open beta: INDX_STOP during the ram ends the load before it feeds, the lane marked as pushed, nothing synced",
+          r and "INDX_STOP" in r and not any(l.startswith("feed") for l in LOG) and 2 in b.rammed and not b.fed and synced(afc) == [], (r, LOG))
+    # INDX_STOP in the feed: the filament is in the gears, INDX records the tool empty
+    def stopped_load():
+        p, afc, api, remap, b = setup(pre=open_beta)
+        p.objects["toolhead"].ext.get_heater = lambda: types.SimpleNamespace(get_status=lambda t: {"target": 245.0})
+        feed = p.gcode.ready_gcode_handlers["INDX_LOAD_FILAMENT"]
+        real = b.prev["INDX_LOAD_FILAMENT"]
+
+        def cut(c):
+            raise GError("LOAD_FILAMENT: stopped by INDX_STOP in the feed")
+        p.gcode.ready_gcode_handlers["INDX_LOAD_FILAMENT"] = lambda c: b._with_ctx(c, b._cmd_indx_load_filament, c, cut)
+        r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane3"))
+        p.gcode.ready_gcode_handlers["INDX_LOAD_FILAMENT"] = feed
+        p.reactor.run()
+        del LOG[:]
+        return p, afc, b, r
+
+    def order(*starts):
+        at = [next((i for i, l in enumerate(LOG) if l.startswith(s)), None) for s in starts]
+        return None not in at and at == sorted(at)
+    p, afc, b, r = stopped_load()
+    sv = p.objects["save_variables"].allVariables
+    check("open beta: a load stopped in its feed is remembered, with its temperature, also in save_variables",
+          r and "INDX_STOP" in r and b.fed == {2: 245.0} and sv.get("indx_bridge_fed") == {2: 245.0}, (r, b.fed, sv))
+    r = err(lambda: p.gcode.cmd("INDX_BRIDGE_UNLOAD LANE=lane3"))
+    check("open beta: ... INDX_BRIDGE_UNLOAD takes the filament out of the gears hot before the lane pulls it home",
+          r is None and any(l.startswith("run INDX_UNLOAD TOOL=2 CONFIRM=1 TEMP=245") for l in LOG)
+          and order("run _INDX_UNLOAD_PULL", "lane_move lane3 -900") and b.fed == {} and 2 not in b.rammed, (r, LOG))
+    p.reactor.run()
+    check("open beta: ... once: the lane goes home one time", sum(l.startswith("lane_move lane3 -900") for l in LOG) == 1, LOG)
+    p, afc, b, r = stopped_load()
+    r = err(lambda: p.gcode.cmd("INDX_UNLOAD TOOL=2 CONFIRM=1"))
+    p.reactor.run()
+    check("open beta: ... INDX_UNLOAD (what INDX says to do next): the lane goes home, and the next load rams again",
+          r is None and sum(l.startswith("lane_move lane3 -900") for l in LOG) == 1 and 2 not in b.rammed and no_deadlock(), (r, b.rammed, LOG))
+    afc.lanes["lane3"].rammed = False      # the buffer, free again with the lane back home
+    del LOG[:]
+    r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane3"))
+    check("open beta: ... and it loads", r is None and any(l.startswith("ram lane3") for l in LOG) and "feed T2 following=lane3" in LOG
+          and b.fed == {}, (r, LOG))
+    p, afc, b, r = stopped_load()
+    del LOG[:]
+    r = err(lambda: afc.LANE_UNLOAD(afc.lanes["lane3"], **({"gcmd": "callback"} if NEW_AFC else {})))
+    check("open beta: ... AFC's Eject is refused while the gears may hold the filament", b.fed == {2: 245.0}
+          and not any(l.startswith("AFC LANE_UNLOAD") for l in LOG), (r, LOG))
+    saved = dict(p.objects["save_variables"].allVariables)
+    p, afc, api, remap, b = setup(pre=lambda p, afc: (open_beta(p, afc), p.objects["save_variables"].allVariables.update(saved)))
+    check("open beta: ... still known after a restart", b.fed == {2: 245.0}, b.fed)
 
     # ---- load all / unload all ----
     p, afc, api, remap, b = setup()
