@@ -4,7 +4,7 @@ Where the bridge stands, for the next session.
 
 ## Current state (0.3.12, 2026-12-10)
 
-- Checked against the INDX Suite public beta (`suite-beta` branch of BondtechAB/INDX, commit 1aea913, the sixth open beta update), which replaces the closed beta zips. Still API 1.3.
+- Checked against the INDX Suite public beta (`suite-beta` branch of BondtechAB/INDX, commit 1aea913, the sixth open beta update; rechecked 2026-12-15 against 5568f4f with no bridge change: that update removes the pickup position check and makes the seat check one floor, `seat_floor_g`), which replaces the closed beta zips. Still API 1.3.
 - Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` runs everything twice: against older AFC's methods (178 checks, 199 with the suite's `indx_remap.py`) and again by itself with `INDX_BRIDGE_TEST_AFC=1.3`, AFC v1.3.0's signatures (186, 207). Total 364 / 406 (0.3.12). `python3 tests/test_check_compat.py` for the install check.
 - Install check against the suite: copy its `klipper_extras/*.py` into `<dir>/klippy/extras/` and its `macros/*.cfg` into `<dir2>/indx/`, then `python3 tools/check_compat.py --klipper <dir> --config <dir2>`. All INDX lines pass; AFC and Kalico lines need a real install.
 - 0.3.6 fixed the `version:` INDX reports (was stuck at 0.3.2); a test keeps it equal to `VERSION`.
