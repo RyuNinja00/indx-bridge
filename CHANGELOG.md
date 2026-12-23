@@ -2,6 +2,21 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.13
+
+Checked against the INDX Suite's `suite-beta` 451bd89 (21 December 2026), AFC main 790e74d (v1.3.0) and AFC DEV 3d329be (1.3.5).
+
+- **AFC's spool ids go into INDX.** Each lane's spool id (AFC's `SET_SPOOL_ID`, its panel, a tag reader) is recorded for its tool with `INDX_SET_SPOOL`: at the start, after a load, on `INDX_BRIDGE_SYNC`, and right before INDX's print start reads the ids. INDX's print check then compares what Spoolman says is left on the spool with what the file needs plus 10 %. A lane without a spool in AFC clears only an id the bridge wrote; one typed on the INDX page stays. AFC still tells Spoolman which spool is in use. New setting **Spool ids to INDX** (`spool_ids`, on).
+  **New: a print whose spool is short is now stopped before anything heats** (INDX's print check, mode `stop`), also when another tool could take over by spool join. `INDX_PREFLIGHT_SKIP`, then start the print again, lets it through once; `INDX_PREFLIGHT_MODE MODE=warn SAVE=1` only warns.
+- **Fixed: a lane that did not get back to its load sensor was reported as back.** When AFC's move home never sees the sensor open (a slipping drive, a snag), AFC gives no error, only "not homed", which the bridge did not look at. It said `back at its load sensor`, and the next load pushed the lane by its whole `dist_hub` from wherever the filament was, into the still gears. Now the lane tries twice, then stops with an error. The bridge remembers it (`indx_bridge_lost` in INDX's saved variables, shown in `INDX_BRIDGE_STATUS`), and a load or calibration brings the lane home before it pushes.
+- **Fixed: `did not reach T0's gears` on a push that did.** The buffer's switch is reported to Klipper apart from the homing trigger and can come later. The bridge now waits 0.25 s for it and then nudges the lane up to 3 times 5 mm, as AFC's own load does from 1.3.5. The calibration and the lane's way home wait too.
+- **Tests against AFC's own code** (`tests/test_real_afc.py <AFC folder>`, 45 checks): AFC's lanes, unit, buffers, spools, errors, PREP and commands run unchanged, with only the motors, switches, filament and Moonraker pretended. The hand-written stand-in returned an error where AFC gives none, which hid the bug above; it now returns what AFC does. 0.3.12 fails 13 of these checks. Run with AFC main and DEV.
+- Tests: 380 checks, 426 with INDX's `indx_remap.py` (and its `indx_preflight.py` next to it).
+
+**Known, not fixed yet:** a load right after `INDX_COLD_PULL` on a lane-fed tool, or after Klipper stopped in the middle of a push, still pushes the whole `dist_hub`. Run `INDX_BRIDGE_UNLOAD LANE=<lane>` first: with the tool recorded empty it only brings the lane home.
+
+After updating: restart the Klipper service, not only `RESTART`.
+
 ## 0.3.12
 
 Checked against the INDX Suite's sixth open beta update (`suite-beta`, commit 1aea913, 10 December 2026; the last check was bf0e4f4, 4 December). Extension API still 1.3; every event and command the bridge uses is still there, and its wrap of `INDX_LOAD_FILAMENT` chains with INDX's new one. Four fixes:

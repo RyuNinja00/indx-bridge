@@ -4,9 +4,9 @@
 
 Box Turtle lanes feed INDX tools, one lane per tool (four of each in this guide's examples). INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.12, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
+Version 0.3.13, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
 
-**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC (both its older methods and v1.3.0's, which take a command context) and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py` runs everything once per AFC version: 340 checks, 382 with INDX's file). Go through the Test Plan before a real print.
+**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC (both its older methods and v1.3.0's, which take a command context) and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py` runs everything once per AFC version: 380 checks, 426 with INDX's files), and against AFC's own code (`tests/test_real_afc.py <AFC folder>`: AFC v1.3.0 and DEV). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -53,6 +53,7 @@ Version 0.3.12, written against the INDX Suite public beta (the `suite-beta` bra
 - **Safe latch moves.** No lane moves while INDX locks or unlocks a tool, or while a tool sits in its dock.
 - **Spool join with the Box Turtle's sensors.** When a spool runs out, another loaded tool with the same material, nozzle and color takes over where the print stopped. Without one, the print pauses once.
 - **Lane colors into INDX.** `INDX_BRIDGE_SYNC COLORS=1` copies AFC's lane colors (Spoolman's, for example) into INDX, which the spool join matches on.
+- **Spool ids into INDX.** AFC's spool of each lane is recorded for its tool, so INDX's print check knows whether enough filament is left on it (with Spoolman).
 - **A lane check at print start.** A tool the print uses whose spool is out, or an empty tool whose lane has filament, is reported (or stops the print start, if you choose).
 - **Reloading during a pause.** With the print paused, unload and reload the tool on the head; the head goes back where the pause parked it and the nozzle back to the print's temperature.
 - **Nozzle rating.** `M104`/`M109` above the INDX nozzle's rating are refused; in a print, the print pauses instead.
@@ -78,6 +79,7 @@ Lane 1 and T0 as the example. Once, before the first load ever, the lane has bee
 - **Calibration.** With the tool empty on the head and the lane unsynced, the lane feeds until the buffer's advance switch closes against the still gears, the same thing the ram does in a load. It does this fast, backs off 20 mm and comes in again slowly, then pulls the filament back to the load sensor and saves `dist_hub` (see "dist_hub" under AFC Settings).
 - **Load.** INDX's `LOAD_FILAMENT` is wrapped (and from beta.15 its inner `_INDX_FIL_LOAD`, which INDX's own loads call), so every way of loading works: the INDX page's Load button, `INDX_LOAD`, `INDX_LOAD_ALL`, AFC's Load button, `INDX_BRIDGE_LOAD`. With the empty tool on the head, the lane rams its filament to the tool's gears (the lane's buffer is the sensor), is synced, and INDX's load heats, feeds, primes and shapes the tip with the lane following. When the ram does not reach the gears (the buffer never sees it: a tip caught at the tool's inlet, a tube not fully in its fitting, `dist_hub` too short), the load stops and the lane pulls the filament back to its load sensor, ready for another try. Two cases stop with nothing more moved: the buffer's advance switch already closed before the push (a compressed buffer cannot show the ram), and AFC's homing move itself failing (`AFC.log` says why).
 - **Unload.** INDX's unload pulls 65 mm out of the tool's gears as a latch move, and INDX unsyncs the lane for latch moves. Left alone, the tool would push 65 mm back into a lane that stands still. The bridge wraps that pull (`_INDX_UNLOAD_PULL`): it runs in parts (`unload_chunk`, 8 mm), the lane taking each part back, then the lane pulls the rest to its load sensor. This works from the INDX page's Unload button too.
+- **A lane that does not get home.** When the lane's load sensor never opens on the way back (a slipping drive, a snag), it tries once more, then stops with `did not get back to its load sensor`. `INDX_BRIDGE_STATUS` shows the lane as somewhere in the tube, also after a restart. `INDX_BRIDGE_UNLOAD LANE=<lane>` tries again; a load or a calibration brings it home before it pushes.
 - **Cold pull.** `INDX_COLD_PULL` on a lane-fed tool loads like any load (the lane rams). Its pull back (about 75 mm, as latch moves) runs in the same parts with the lane following. The lane is not taken home after: the plug stays in the tube above the tool. Take the tube off the tool to look at it, or run `INDX_BRIDGE_UNLOAD LANE=<lane>` to bring it back to the lane (a wide plug may catch in the tube or the buffer).
 - **The tool on the head changed by hand.** Seating a tool by hand, releasing it, or telling INDX the head is empty (`INDX_SEAT_TOOL_BY_HAND`, `INDX_RELEASE_TOOL_BY_HAND`, `INDX_FORGET_TOOL`, the INDX page's "Head: by hand") moves the sync to the right lane at once. After a stopped park ("T<n> may still be on the head") INDX keeps the tool recorded on the head but not verified: its lane stays unsynced until you have said what is on the head.
 - **Tool changes.** INDX's, unchanged. AFC's `T<n>` and `CHANGE_TOOL LANE=` (the panel's tool buttons too) end in INDX's tool change, through INDX's tool map. INDX's own `CHANGE_TOOL TOOL=n` keeps working although AFC owns that command name.
@@ -176,7 +178,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.12. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.13. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -251,7 +253,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.12`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.13`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |
@@ -356,6 +358,7 @@ On the INDX page under More, Settings, Extensions, "Box Turtle (AFC)" (beta.5: S
 | Setting | Default | What it does |
 |---|---|---|
 | `spool_join` | on | INDX's spool join and tool mapping stay on with the bridge. Off: a runout pauses |
+| `spool_ids` | on | AFC's spool id of each lane goes into INDX (`INDX_SET_SPOOL`). INDX's print check then stops a print whose spool, by Spoolman, has less than the file needs plus 10 %. An id typed on the INDX page stays when the lane has none in AFC |
 | `print_check` | warn | At `INDX_PRINT_START`: a used tool whose spool is out, or an empty tool whose lane has filament. `off`, `warn` or `stop` |
 | `load_type` | none | Material for a load when the spool has none in AFC |
 | `prime_test` | off | Run INDX's `INDX_PRIME_TEST` after `INDX_BRIDGE_LOAD` |
@@ -372,7 +375,7 @@ On the INDX page under More, Settings, Extensions, "Box Turtle (AFC)" (beta.5: S
 | `INDX_BRIDGE_UNLOAD LANE=<lane>` (or `TOOL=<n>`) | `INDX_UNLOAD`, then the lane back to its load sensor |
 | `INDX_BRIDGE_LOAD_ALL [TYPE=]` | Load every lane that has filament into its empty tool, the reference tool last |
 | `INDX_BRIDGE_UNLOAD_ALL` | Unload every loaded tool a lane feeds |
-| `INDX_BRIDGE_SYNC [COLORS=1]` | Match AFC to the tool on the head (no moves) and re-check the bridge's commands. `COLORS=1` copies AFC's lane colors into INDX, which the spool join matches on |
+| `INDX_BRIDGE_SYNC [COLORS=1]` | Match AFC to the tool on the head (no moves), re-check the bridge's commands and give INDX the lanes' spool ids. `COLORS=1` copies AFC's lane colors into INDX, which the spool join matches on |
 | `LOAD_FILAMENT ... [RAM=0\|1]` | INDX's own; `RAM=0` skips the lane's ram, `RAM=1` forces it |
 
 Loads, unloads and calibration are refused while printing. **In a paused print** (a runout with no partner, for example), `INDX_BRIDGE_UNLOAD` and `INDX_BRIDGE_LOAD` work for the tool on the head: the load skips tip shaping, the head goes back to where the pause parked it, and the nozzle is set back to the print's temperature. Then `RESUME`.
@@ -394,11 +397,14 @@ After install step 13, in this order, nothing printing, a hand near the emergenc
 9. **Pause and resume**, in a small print: `PAUSE`, check the head parks where INDX parks it with no extra Z hop, `RESUME`, check the print goes on at the right place and height. Repeat after a tool change, so the tool on the head differs from the first one.
 10. **A two-tool print.**
 11. **Runout:** two tools with the same material and color (`INDX_BRIDGE_SYNC COLORS=1`), a print using one; cut the filament before its lane's prep sensor. INDX should switch to the other tool where the print stopped.
-12. **Runout with no partner:** the print pauses. `INDX_BRIDGE_UNLOAD`, new spool, `INDX_BRIDGE_LOAD`, `RESUME`.
+12. **A spool's grams** (with Spoolman): `INDX_BRIDGE_STATUS` shows each lane's spool, and the INDX page the same id for its tool. Start a print that needs more than one of them has left: INDX stops it before heating, naming the grams.
+13. **Runout with no partner:** the print pauses. `INDX_BRIDGE_UNLOAD`, new spool, `INDX_BRIDGE_LOAD`, `RESUME`.
 
 ## Known Limits
 
 - The parts most likely to need tuning on a real printer: the ram and calibration against your buffer (its switch points, `ram_relief`), `unload_chunk` against your buffer's travel, and the first pause and resume.
-- After `INDX_COLD_PULL` on a lane-fed tool the plug stays in the tube (see Cold pull under How It Works). INDX's public beta still writes the cold pull's moves as `F2400` without `=`, which Klipper may refuse as a "Malformed command": that is INDX's to fix, not the bridge's.
+- After `INDX_COLD_PULL` on a lane-fed tool the plug stays in the tube (see Cold pull under How It Works). Before the next load, `INDX_BRIDGE_UNLOAD LANE=<lane>`: the bridge does not remember that the filament is in the tube, and would push the whole `dist_hub` from there.
+- After Klipper stopped in the middle of a push (an emergency stop, a shutdown), the same: `INDX_BRIDGE_UNLOAD LANE=<lane>` before the next load.
+- A print whose spool is short is stopped at the start even when another tool holds the same filament for a spool join: INDX's print check looks at the one spool. `INDX_PREFLIGHT_SKIP`, then start the print again, lets it through once.
 - The bridge replaces methods on live AFC and INDX objects at start (AFC's `CHANGE_TOOL`, `TOOL_LOAD`, `TOOL_UNLOAD`, `LANE_UNLOAD`, PAUSE/RESUME handlers, lane runout handlers; INDX's `_manager` and `_watch` in `indx_remap`) and wraps G-code commands (`CHANGE_TOOL`, `LOAD_FILAMENT`, `_INDX_FIL_LOAD` (beta.15 and later), `INDX_LOAD_FILAMENT`, `_INDX_UNLOAD_PULL`, `_INDX_COLD_PULL_RUN`, `_TC_LATCH_MOVE` (acting only inside a cold pull), `M104`/`M109`; on beta.5 and beta.6 also `INDX_RUNOUT` and `_INDX_REMAP_JOINED`). An update that renames them is caught by `check_compat.py`, by a start error, or by a line in `INDX_BRIDGE_STATUS`.
 - On mainline Klipper (no `filament:runout` events) INDX only hears the runout of the lane in use, through AFC. INDX needs Kalico anyway.

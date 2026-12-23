@@ -45,6 +45,10 @@
 #                 AFC's wrappers their bookkeeping and takes their moves out.
 #   M104/M109     INDX's heat rules (INDX_SET_TEMP). AFC's own would heat the
 #                 shared extruder for any T.
+#   spools        AFC's spool id of each lane is written into INDX
+#                 (INDX_SET_SPOOL) before INDX's print start reads the ids,
+#                 so its print check knows the grams left. AFC still tells
+#                 Spoolman which spool is in use (spoolman_link: off).
 #   runout        The lanes' prep sensors are given to INDX's spool join
 #                 ([indx_remap]), which INDX turns off for every tool manager:
 #                 the bridge tells it this manager only feeds the tools. A
@@ -67,13 +71,13 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.12"
+VERSION = "0.3.13"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
-OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE")
+OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE", "INDX_REMAP_PLAN", "INDX_PREFLIGHT")
 EMPTY = ("", "NONE", "None", "none", None)
 DEFAULTS = {"ram_relief": 0.0, "unload_chunk": 8.0, "prime_test": False, "print_check": "warn",
-            "load_type": "none", "spool_join": True}
+            "load_type": "none", "spool_join": True, "spool_ids": True}
 # INDX's CHANGE_TOOL and T<n> pass this to _INDX_CHANGE_TOOL (beta.11): the
 # feedrate of the call is put back at the end, since a slicer may leave the F
 # out of its next travel. Older betas ignore it.
@@ -87,6 +91,11 @@ CAL_BACKOFF = 20.0         # mm: back off after the fast pass, then home again s
 CAL_BACKOFF_TRIES = 3      # back off at most this many times for the switch to open
 CAL_SPARE = 15.0           # mm: the ram's homing reaches this far past the measured point (see _calibrate)
 NOZZLE_MAX_DEFAULT = 300.0                   # C: INDX's nozzle rating when nothing says otherwise
+# A switch's state reaches Klipper's button code apart from the homing trigger
+# on the same pin, and can come after it (AFC 1.3.5 waits and nudges the same)
+SETTLE = 0.25              # s
+NUDGE = 5.0                # mm the lane pushes on when the switch still reads open after that
+NUDGES = 3
 LATE_CHECKS = (0.0, 1.0, 3.0, 6.0, 12.0)     # s after klippy:ready: AFC's PREP runs at 2 s
 
 
@@ -133,6 +142,10 @@ class IndxBridge:
         # finish (INDX_STOP, or not detected). INDX records the tool empty,
         # but its gears may hold the filament
         self.fed = {}
+        # docks whose lane did not get back to its load sensor (or was on the
+        # way): its filament is somewhere in the tube, so nothing may push it
+        # by dist_hub from there. The lane goes home first
+        self.lost = set()
         self.ready = False
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
@@ -265,6 +278,10 @@ class IndxBridge:
             self.fed = dict((int(d), float(t)) for d, t in dict(self._vars().get("indx_bridge_fed") or {}).items() if int(d) in self.lanes)
         except Exception:
             self.fed = {}
+        try:
+            self.lost = set(int(x) for x in (self._vars().get("indx_bridge_lost") or []) if int(x) in self.lanes)
+        except Exception:
+            self.lost = set()
         no_heat = self._no_heat_tools()
         for d in sorted(self.lanes):
             if d in no_heat:
@@ -476,6 +493,9 @@ class IndxBridge:
                 # passes everything else straight on
                 ("_INDX_COLD_PULL_RUN", self._cmd_cold_pull_run, "Inner - INDX_COLD_PULL once T is on the head; with a lane feeding T: the lane follows the pull back (INDX Bridge)"),
                 ("_TC_LATCH_MOVE", self._cmd_latch_move, "Inner - latch move. In a cold pull of a lane-fed tool, a move back runs in parts with the lane following (INDX Bridge)"),
+                # the two places INDX reads the tools' spool ids at a print start
+                ("INDX_REMAP_PLAN", self._cmd_spools_first, "Inner - INDX_PRINT_START: match the file's slicer tools to the loaded tools before anything heats (INDX Bridge: AFC's spool ids into INDX first)"),
+                ("INDX_PREFLIGHT", self._cmd_spools_first, "Check the file against the tools before the print heats (put it first in PRINT_START) (INDX Bridge: AFC's spool ids into INDX first)"),
                 ("INDX_LOAD_FILAMENT", self._cmd_indx_load_filament, "INDX's feed to the melt zone and prime; in a bridge load the lane is synced to the extruder right before it (INDX Bridge)"),
                 ("_INDX_UNLOAD_PULL", self._cmd_unload_pull, "Inner - INDX_UNLOAD's pull out of the gears; with a lane feeding the tool: in parts, the lane taking each back (INDX Bridge)"),
                 ("INDX_RUNOUT", self._cmd_indx_runout, "A spool ran out in DOCK=<n> (PRESENT=1: loaded again): INDX's spool join, or a pause without a partner. Runs after this command (INDX Bridge: the stock one waits on its own G-code lock)"),
@@ -554,6 +574,36 @@ class IndxBridge:
                 self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=indx_bridge_fed VALUE=%s" % repr(self.fed).replace(" ", ""))
             except Exception:
                 logging.exception("INDX Bridge: could not save indx_bridge_fed")
+
+    def _set_lost(self, d, on):
+        """Dock d's filament is somewhere in the tube (see lost). Kept in
+        save_variables too: a restart does not bring it back."""
+        before = set(self.lost)
+        (self.lost.add if on else self.lost.discard)(d)
+        if self.lost != before and self.printer.lookup_object("save_variables", None) is not None:
+            try:
+                self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=indx_bridge_lost VALUE=[%s]" % ",".join(str(x) for x in sorted(self.lost)))
+            except Exception:
+                logging.exception("INDX Bridge: could not save indx_bridge_lost")
+
+    def _settle(self):
+        self.reactor.pause(self.reactor.monotonic() + SETTLE)
+
+    def _advance_closed(self, lane, homed, nudge=False):
+        """Is the buffer's advance switch closed? homed: AFC's homing move saw
+        it close. It then may only not be reported yet: wait for it, and with
+        nudge push on a little, as AFC's own load does from 1.3.5."""
+        if lane.get_toolhead_pre_sensor_state():
+            return True
+        if not homed:
+            return False
+        self._settle()
+        for _ in range(NUDGES if nudge else 0):
+            if lane.get_toolhead_pre_sensor_state():
+                break
+            self._afc(lane.move_advanced, NUDGE, self.enums[0].SHORT)
+            self._settle()
+        return bool(lane.get_toolhead_pre_sensor_state())
 
     def _target(self):
         try:
@@ -903,6 +953,45 @@ class IndxBridge:
         except Exception:
             logging.exception("INDX Bridge: %s", script)
 
+    # ---- spool ids -----------------------------------------------------------
+
+    @staticmethod
+    def _spool_id(v):
+        """AFC keeps a lane's spool id as a number or as text, None or "" for none."""
+        try:
+            return max(int(v), 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _sync_spools(self):
+        """AFC's spool id of each lane into INDX (t<n>_spool), for its print
+        check and the grams it shows. A lane without one clears only an id
+        the bridge put there: one typed on the INDX page stays. Never stops
+        what called it."""
+        if not self._setting("spool_ids") or self.printer.lookup_object("gcode_macro INDX_SET_SPOOL", None) is None:
+            return
+        try:
+            v = self._vars()
+            old = dict((int(d), self._spool_id(i)) for d, i in dict(v.get("indx_bridge_spools") or {}).items())
+            sent = {}
+            for d, lane in sorted(self.lanes.items()):
+                sid, have = self._spool_id(getattr(lane, "spool_id", None)), self._spool_id(v.get("t%d_spool" % d))
+                if sid:
+                    sent[d] = sid
+                elif not have or have != old.get(d):
+                    continue
+                if sid != have:
+                    self.gcode.run_script_from_command("INDX_SET_SPOOL TOOL=%d ID=%d" % (d, sid))
+            if sent != old:
+                self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=indx_bridge_spools VALUE=%s" % repr(sent).replace(" ", ""))
+        except Exception:
+            logging.exception("INDX Bridge: spool ids")
+            self.gcode.respond_info("INDX Bridge ! could not give INDX the lanes' spool ids (klippy.log); its print check may use old ones")
+
+    def _cmd_spools_first(self, gcmd, prev):
+        self._sync_spools()
+        return prev(gcmd)
+
     # ---- AFC redirects -----------------------------------------------------
 
     # AFC DEV passes more arguments than main (gcmd, load_to_gears,
@@ -942,7 +1031,12 @@ class IndxBridge:
             return
         if d is not None:
             self._set_rammed(d, False)
-        return self.orig["LANE_UNLOAD"](cur_lane, *args, **kw)
+        ret = self.orig["LANE_UNLOAD"](cur_lane, *args, **kw)
+        if d in self.lost:
+            self._settle()
+            if not cur_lane.raw_load_state:
+                self._set_lost(d, False)      # out of the lane
+        return ret
 
     def _afc_pause(self, gcmd):
         err = self.afc.error
@@ -998,6 +1092,7 @@ class IndxBridge:
             prev(gcmd)
             self._set_rammed(t, False)
             self._set_fed(t, None)
+            self._sync_spools()
         finally:
             self.loading = None
             self.in_load = False
@@ -1028,6 +1123,8 @@ class IndxBridge:
         if not all(a in homed_axes for a in "xyz"):
             self.gcode.respond_info("INDX Bridge: homing first, so nothing has to home once the filament is at the gears")
             self.gcode.run_script_from_command("G28")
+        if d in self.lost:
+            self._find_home(d)
         # 1. The empty tool onto the head first: filament pushed into a docked
         #    tool's gears is a misload for INDX
         self._pickup_empty(d, "ramming")
@@ -1046,7 +1143,7 @@ class IndxBridge:
                 "endstop=', says why). The filament may be partly down the tube: pull it back to the load sensor by hand, or "
                 "eject it with LANE_UNLOAD LANE=%s (that takes it out of the lane; feed it back in after). T%d is on the head, empty."
                 % (lane.name, d, lane.name, d))
-        if not lane.get_toolhead_pre_sensor_state():
+        if not self._advance_closed(lane, homed, nudge=True):
             # the buffer never saw the ram (a snag, a gap at the tool's inlet,
             # dist_hub too short): the lane back to its load sensor, so the
             # filament is not left partway down the tube
@@ -1217,6 +1314,11 @@ class IndxBridge:
         self._follow_pull(t, -e, gcmd.get_float("F", 1500.0), gcmd.get("I", None), "cold pull")
         self.cold_pulled += -e
 
+    def _find_home(self, d):
+        self.gcode.respond_info("INDX Bridge: %s did not get back to its load sensor the last time, so its filament is somewhere "
+                                "in the tube: back to the load sensor first" % self.lanes[d].name)
+        self._lane_home(d)
+
     def _lane_home(self, d):
         """The lane back to its load sensor, unsynced: after the filament is
         out of the tool's gears."""
@@ -1226,18 +1328,32 @@ class IndxBridge:
             self._apply(None)
         self._afc(lane.unsync_to_extruder)
         lane.do_enable(True)
-        _, _, warn = self._afc(lane.move_to, lane.dist_hub * -1, SM.LONG, assist_active=AA.DYNAMIC,
-                                  endstop=lane.load_es, use_homing=self.afc.homing_enabled)
+        self._set_lost(d, True)
         self.pulled = None
         self._set_rammed(d, False)
         self._set_fed(d, None)
-        if warn == MW.ERROR:
+        # AFC gives no error when the sensor never opens, only homed False
+        # (its warning is about the distance). A lane that slipped a little
+        # gets there on a second go
+        for _ in range(2):
+            homed, _, warn = self._afc(lane.move_to, lane.dist_hub * -1, SM.LONG, assist_active=AA.DYNAMIC,
+                                       endstop=lane.load_es, use_homing=self.afc.homing_enabled)
+            if homed or warn == MW.ERROR:
+                break
+        if warn == MW.ERROR or not homed:
             lane.do_enable(False)
-            raise self.gcode.error("INDX Bridge: %s did not get back to its load sensor" % lane.name)
+            raise self.gcode.error(
+                "INDX Bridge: %s did not get back to its load sensor%s: its filament is still somewhere in the tube. Check that the "
+                "lane turns and the filament moves (a snag, a slipping drive), then INDX_BRIDGE_UNLOAD LANE=%s tries again. "
+                "A load does that first too."
+                % (lane.name, " (AFC's homing move failed, AFC.log says why)" if warn == MW.ERROR else "", lane.name))
+        self._settle()
         tries = 0
         while not lane.raw_load_state and lane.prep_state and tries < 5:
             tries += 1
             self._afc(lane.move_advanced, lane.short_move_dis, SM.SHORT)
+            self._settle()
+        self._set_lost(d, False)
         lane.loaded_to_hub = False
         lane.status = ST.LOADED if (lane.prep_state and lane.load_state) else ST.NONE
         self._afc(lane.unit_obj.lane_tool_unloaded, lane)
@@ -1564,6 +1680,8 @@ class IndxBridge:
         if d in self.rammed:
             raise self.gcode.error("INDX Bridge: %s's filament is already at T%d's gears (an unfinished load): INDX_BRIDGE_LOAD or INDX_BRIDGE_UNLOAD it first"
                                    % (lane.name, d))
+        if d in self.lost:
+            self._find_home(d)
         if lane.get_toolhead_pre_sensor_state():
             raise self.gcode.error("INDX Bridge: %s's buffer shows its advance switch closed before anything moved. "
                                    "At rest it must be open (QUERY_BUFFER, check the wiring)" % lane.name)
@@ -1578,7 +1696,7 @@ class IndxBridge:
             # AFC's own calibration speed (its short-move speed): AFC never
             # homes to a buffer at its long-move speed
             cal_speed = getattr(SM, "CALIBRATION", SM.SHORT)
-            _, fast, warn = self._afc(lane.move_to, maxd, cal_speed, endstop=endstop, assist_active=AA.DYNAMIC, use_homing=True)
+            homed, fast, warn = self._afc(lane.move_to, maxd, cal_speed, endstop=endstop, assist_active=AA.DYNAMIC, use_homing=True)
             if warn == MW.ERROR:
                 # AFC's homing move itself failed (it logs why in AFC.log). Do
                 # not try another homing move to bring it back: it would most
@@ -1587,7 +1705,7 @@ class IndxBridge:
                     "INDX Bridge: AFC's homing move for %s failed, so the calibration stopped (AFC.log, near 'Homing start endstop=', says why). "
                     "The filament may be partly down the tube: run LANE_UNLOAD LANE=%s or pull it back to the load sensor by hand. "
                     "T%d is on the head, empty. dist_hub is unchanged." % (lane.name, lane.name, d))
-            if not lane.get_toolhead_pre_sensor_state():
+            if not self._advance_closed(lane, homed):
                 self._cal_home(d, (fast or maxd) + CAL_BACKOFF, old)
                 raise self.gcode.error("INDX Bridge: %s did not reach T%d's gears within %.0f mm (the buffer's advance switch never closed). "
                                        "The lane is back at its load sensor. Check the path, or give a larger MAX=." % (lane.name, d, maxd))
@@ -1596,11 +1714,12 @@ class IndxBridge:
             while lane.get_toolhead_pre_sensor_state() and back < CAL_BACKOFF * CAL_BACKOFF_TRIES:
                 self._afc(lane.move_advanced, -CAL_BACKOFF, SM.SHORT)
                 back += CAL_BACKOFF
+                self._settle()
             if lane.get_toolhead_pre_sensor_state():
                 self._cal_home(d, fast, old)
                 raise self.gcode.error("INDX Bridge: %s's advance switch stayed closed after backing off %.0f mm: check the buffer" % (lane.name, back))
-            _, slow, warn = self._afc(lane.move_to, back + CAL_BACKOFF, SM.SHORT, endstop=endstop, use_homing=True)
-            if warn == MW.ERROR or not lane.get_toolhead_pre_sensor_state():
+            homed, slow, warn = self._afc(lane.move_to, back + CAL_BACKOFF, SM.SHORT, endstop=endstop, use_homing=True)
+            if warn == MW.ERROR or not self._advance_closed(lane, homed):
                 self._cal_home(d, fast, old)
                 raise self.gcode.error("INDX Bridge: %s's slow pass did not trigger the buffer again: check the buffer and try again" % lane.name)
         except Exception:
@@ -1657,6 +1776,7 @@ class IndxBridge:
         self._install_commands()
         self._wire_sensors()
         self._reconcile()
+        self._sync_spools()
         if gcmd.get_int("COLORS", 0):
             for d, lane in sorted(self.lanes.items()):
                 col = self._color(lane, "")
@@ -1699,11 +1819,14 @@ class IndxBridge:
         for d in sorted(self.lanes):
             lane = self.lanes[d]
             synced = bool(getattr(lane, "_synced_to_extruder", False))
-            lines.append("  T%d <- %s: INDX %s; lane %s, prep %s, load %s%s%s"
+            sid = self._spool_id(getattr(lane, "spool_id", None))
+            lines.append("  T%d <- %s: INDX %s; lane %s, prep %s, load %s%s%s%s%s"
                          % (d, lane.name, self._vars().get("t%d_material" % d) or "empty",
                             getattr(lane, "status", "?"), "yes" if lane.prep_state else "no",
                             "yes" if lane.load_state else "no", ", SYNCED" if synced else "",
-                            ", rammed to the gears" if d in self.rammed else ""))
+                            ", spool %d" % sid if sid else "",
+                            ", rammed to the gears" if d in self.rammed else "",
+                            ", FILAMENT SOMEWHERE IN THE TUBE (INDX_BRIDGE_UNLOAD LANE=%s brings it back)" % lane.name if d in self.lost else ""))
         bad = self._commands_state() if self.ready else []
         if bad:
             lines.append("  ! not the bridge's any more: %s. Run INDX_BRIDGE_SYNC." % ", ".join(bad))
@@ -1722,7 +1845,7 @@ class IndxBridge:
                 "synced_lane": cur.name if cur is not None else None,
                 "spool_join": bool(self.wired) or self._join_ready(),
                 "sensors": {str(d): n for d, n in self.wired.items()},
-                "rammed": sorted(self.rammed), "warnings": list(self.warnings)}
+                "rammed": sorted(self.rammed), "lost": sorted(self.lost), "warnings": list(self.warnings)}
 
 
 _PARAMS = {}

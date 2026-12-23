@@ -2,7 +2,23 @@
 
 Where the bridge stands, for the next session.
 
-## Current state (0.3.12, 2026-12-10)
+## Current state (0.3.13, 2026-12-23)
+
+- 0.3.13: checked against INDX `suite-beta` 451bd89, AFC main 790e74d (v1.3.0), AFC DEV 3d329be (1.3.5), Kalico d13618c.
+- `tests/test_real_afc.py <AFC folder>` (45 checks) runs the bridge against AFC's own modules. `tests/real_afc.py` is the pretend printer under them: a small config loader, Klipper's modules as far as AFC uses them, filament with a path and a buffer, late switch reports (`world.lag`), a slipping lane (`slip_back`), a failing homing move (`world.failing`), Spoolman spools (`Moonraker.spools`). When a new AFC needs something Klipper has and the stand-in lacks, it fails with an AttributeError in AFC's code: add it there. **When AFC changes, run this first**, then bring `tests/fakes.py` in line with anything it shows.
+- `tests/fakes.py` holds what used to be the first half of `test_indx_bridge.py`.
+- `lost` (saved as `indx_bridge_lost`): docks whose lane did not get home. Set before every move home, cleared when the load sensor proves it. A load or calibration goes home first (`_find_home`).
+- Spool ids: `_sync_spools`, from `INDX_BRIDGE_SYNC`, a load, and the wraps of `INDX_REMAP_PLAN` and `INDX_PREFLIGHT` (`INDX_REMAP_PLAN` fetches the spools and caches them for the check, so `before_prime` is too late). `indx_bridge_spools` is what the bridge wrote, so an id typed in INDX is not cleared.
+
+**Known bugs, not fixed yet** (found 2026-12-23, a prototype for the first four exists in the Claude project's `claude/deep-dive-2026-12-23.md`):
+
+1. A load after `INDX_COLD_PULL` pushes the whole `dist_hub` although the filament is still in the tube. Mark the dock `lost` in `_cmd_latch_move`.
+2. The same after Klipper stopped in the middle of a push or a pull. Mark it `lost` before the push in `_pickup_and_ram` and `_calibrate`, and before the pull in `_cmd_unload_pull`; clear it once at the gears.
+3. INDX can refuse a load after the lane has pushed (the nozzle camera noted on the bed, since 451bd89; a TYPE with no preset and no TEMP). Ask first.
+4. `_ev_before_prime` maps `DOCKS` through the tool map, but INDX sends docks already mapped.
+5. `load_type` also replaces a material INDX has no preset for, not only a missing one.
+
+## Before (0.3.12, 2026-12-10)
 
 - Checked against the INDX Suite public beta (`suite-beta` branch of BondtechAB/INDX, commit 1aea913, the sixth open beta update; rechecked 2026-12-15 against 5568f4f (pickup position check removed, seat check one floor `seat_floor_g`) and 2026-12-19 against 8e44f34 (extension API 1.4), with no bridge change), which replaces the closed beta zips. API 1.4 (`api_minor` 4): `INDX_CHANGE_TOOL` / `INDX_PARK_TOOL` refuse inside another tool change or from a hook inside a tool change, G28 or the `stop` event (the bridge picks up only from its own load commands, outside any change, and its hooks never move the head; keep it that way); an extension may not declare one of INDX's own settings (the bridge's are all on `_INDX_BRIDGE`); `before_prime`'s `DOCKS` is always text (the bridge reads it with `str()`).
 - Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` runs everything twice: against older AFC's methods (178 checks, 199 with the suite's `indx_remap.py`) and again by itself with `INDX_BRIDGE_TEST_AFC=1.3`, AFC v1.3.0's signatures (186, 207). Total 364 / 406 (0.3.12). `python3 tests/test_check_compat.py` for the install check.
@@ -19,7 +35,7 @@ Where the bridge stands, for the next session.
 ## Public suite: things to watch
 
 - **Clog watch** (`indx_clog.py`): reads the load cell against the extruder's commanded speed. A synced lane pushing from behind (buffer at 0.9x/1.1x) is invisible to it. Default mode `warn`. If it warns on lane-fed tools, look at `INDX_CLOG_DUMP` around the finding before changing anything.
-- **Print preflight** reads `t<n>_spool` for Spoolman grams. The bridge has `spoolman_link: off`, so INDX never sets the active spool, but the preflight still reads the ids. Possible feature: copy AFC's lane spool ids into `INDX_SET_SPOOL` so the preflight checks remaining filament. Not built; check first that INDX's "fill material from the spool" does not then overwrite AFC's lane material.
+- **Print preflight** reads `t<n>_spool` for Spoolman grams. The bridge has `spoolman_link: off`, so INDX never sets the active spool, but the preflight still reads the ids. Since 0.3.13 the bridge writes them (see above). "Fill from Spoolman" is a button on INDX's page and changes nothing by itself.
 - **Tip shaping after every load** (`INDX_TIP_SHAPE after_load`, default on) retracts about 10 mm with the lane synced. The next lock feeds part back as a latch move (lane unsynced). Should sit well inside the buffer's travel; check on the printer.
 
 ## What changed for beta.15
@@ -46,6 +62,8 @@ Nothing here ran on the printer, AFC or Kalico. These are stand-ins only.
 
 ## Next on the printer
 
+- 0.3.13: `INDX_BRIDGE_STATUS` shows `spool <id>` for each lane that has one in AFC, and the INDX page shows the same id for its tool. A small print then starts as before; one that needs more than a spool holds is stopped before heating, naming the grams.
+- 0.3.13: `INDX_BRIDGE_UNLOAD LANE=lane1`, then `INDX_BRIDGE_LOAD LANE=lane1`: one push, stopping at the gears, no error.
 - With a lane loaded at its sensor and the tool empty, press Load on the INDX page (or `INDX_LOAD TOOL=0 TYPE=PLA`). Expected: `INDX Bridge: lane1 to T0's gears ...`, then `lane1 follows T0's load`, and the load completes.
 - Cold pull on a lane-fed tool: `INDX_COLD_PULL TOOL=0`. Expected: the lane rams on the load, then `T0 cold pull, 10 mm in 2 parts` and `65 mm in 9 parts` with the lane following, then `lane1 followed the cold pull back 75 mm`.
 - Z not homed (after a restart), a tool in its dock: `INDX_BRIDGE_LOAD LANE=lane1`. Expected: it homes fully first, then pushes the lane, and does not home again.

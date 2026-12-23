@@ -8,9 +8,10 @@ A Klipper (Kalico) extension that lets an [AFC](https://github.com/AFCProject/AF
 - `INDX_BRIDGE_CALIBRATE`: measures each lane's path to its tool's gears and saves `dist_hub`
 - Lanes stay still during INDX's latch moves; only the tool on the head has a synced lane
 - INDX's spool join hears the Box Turtle's sensors
+- AFC's spool ids go to INDX, whose print check then knows whether a spool has enough left
 - An install check (`tools/check_compat.py`) to run after any INDX, AFC or Kalico update
 
-**Status:** 0.3.12, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
+**Status:** 0.3.13, early use on a printer. It runs on my Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of that are in [CHANGELOG.md](CHANGELOG.md). The logic is also tested against stand-ins for Kalico, AFC and INDX, against AFC's own code (v1.3.0 and DEV), and against INDX's real `indx_remap.py` (beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public INDX Suite beta). Go through the test plan in the guide before trusting it on your printer.
 
 ## Requirements
 
@@ -46,7 +47,7 @@ sudo systemctl restart klipper
 | `macros/indx_bridge.cfg` | Its registration with INDX and its settings card (linked into INDX's `indx/ext` folder) |
 | `install.sh` | Installs, re-installs (`bash install.sh`) or removes (`bash install.sh remove`) |
 | `tools/check_compat.py` | Checks the installed INDX, AFC and Kalico for everything the bridge relies on |
-| `tests/` | Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` and `python3 tests/test_check_compat.py` |
+| `tests/` | Tests: `python3 tests/test_indx_bridge.py [path/to/indx_remap.py]` `python3 tests/test_real_afc.py <AFC folder>` (AFC's own code) and `python3 tests/test_check_compat.py` |
 | `docs/indx-bridge.md` | The guide: design, install, settings, commands, test plan |
 | `CHANGELOG.md` | What changed in each version, and what to do after updating |
 | `HANDOFF.md` | Notes for whoever works on the bridge next: state, how to check a new INDX beta |
