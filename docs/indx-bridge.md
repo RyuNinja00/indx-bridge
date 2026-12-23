@@ -4,9 +4,9 @@
 
 Box Turtle lanes feed INDX tools, one lane per tool (four of each in this guide's examples). INDX does every tool change, load and unload; AFC drives the lanes. You keep AFC's assisted load and unload, a buffer per lane that keeps that lane in step with the extruder, AFC's lane LEDs and Spoolman tracking, and the Mainsail/Fluidd AFC panel.
 
-Version 0.3.13, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
+Version 0.3.14, written against the INDX Suite public beta (the `suite-beta` branch of BondtechAB/INDX, December 2026) and INDX v1.0-beta.15 (beta.12.1, beta.11, beta.7, beta.6 and beta.5 work too), AFC v1.3.0 (its DEV builds from November 2026 on work too) and current Kalico.
 
-**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC (both its older methods and v1.3.0's, which take a command context) and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py` runs everything once per AFC version: 380 checks, 426 with INDX's files), and against AFC's own code (`tests/test_real_afc.py <AFC folder>`: AFC v1.3.0 and DEV). Go through the Test Plan before a real print.
+**Early use on a printer** (one Voron 2.4 with 4 tools and a 4-lane Box Turtle; the fixes that came out of it are in `CHANGELOG.md`). The logic is tested against stand-ins for Kalico's G-code lock, AFC (both its older methods and v1.3.0's, which take a command context) and INDX's macros, and against INDX's real `indx_remap.py` from beta.6, beta.7, beta.11, beta.12.1, beta.15 and the public suite beta (`tests/test_indx_bridge.py` runs everything once per AFC version: 380 checks, 434 with INDX's files), and against AFC's own code (`tests/test_real_afc.py <AFC folder>`: AFC v1.3.0 and DEV). Go through the Test Plan before a real print.
 
 ## Contents
 
@@ -53,7 +53,7 @@ Version 0.3.13, written against the INDX Suite public beta (the `suite-beta` bra
 - **Safe latch moves.** No lane moves while INDX locks or unlocks a tool, or while a tool sits in its dock.
 - **Spool join with the Box Turtle's sensors.** When a spool runs out, another loaded tool with the same material, nozzle and color takes over where the print stopped. Without one, the print pauses once.
 - **Lane colors into INDX.** `INDX_BRIDGE_SYNC COLORS=1` copies AFC's lane colors (Spoolman's, for example) into INDX, which the spool join matches on.
-- **Spool ids into INDX.** AFC's spool of each lane is recorded for its tool, so INDX's print check knows whether enough filament is left on it (with Spoolman).
+- **Spool ids into INDX.** AFC's spool of each lane is recorded for its tool, so INDX's print check knows whether enough filament is left on it (only with Spoolman, which is optional).
 - **A lane check at print start.** A tool the print uses whose spool is out, or an empty tool whose lane has filament, is reported (or stops the print start, if you choose).
 - **Reloading during a pause.** With the print paused, unload and reload the tool on the head; the head goes back where the pause parked it and the nozzle back to the print's temperature.
 - **Nozzle rating.** `M104`/`M109` above the INDX nozzle's rating are refused; in a print, the print pauses instead.
@@ -178,7 +178,7 @@ Optional in the same section: `ram_relief_mm` and `load_type`, the start values 
 sudo systemctl restart klipper
 ```
 
-**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.13. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
+**11. Check it started.** Wait 15 s (AFC finishes its own start after about 2 s), then run `INDX_BRIDGE_STATUS` in the console. It should say `on`, list each lane against its tool, and show no warnings; each warning names the setting to fix. `INDX_TOOL_MANAGER` should answer `INDX > Tool manager: indx_bridge 0.3.14. ...`. INDX creates that command only while a tool manager is registered, so `Unknown command` means the bridge did not register. On the INDX page, More, Settings, Extensions shows the "Box Turtle (AFC)" card, and the line above the cards names each extension with its version.
 
 **12. Insert the spools.** Each spool's filament into its lane until AFC drives it to the load sensor and the lane shows Loaded. Every tool stays empty.
 
@@ -253,7 +253,7 @@ The installer:
 
 At the first start the bridge carries over what indx-afc saved: the settings from the INDX page (it says `INDX Bridge: N settings carried over from indx-afc`) and a lane left pushed to its tool by a failed load. Your AFC files and calibrated `dist_hub` values are not touched.
 
-Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.13`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
+Check with `INDX_TOOL_MANAGER` (it names `indx_bridge 0.3.14`) and `INDX_BRIDGE_STATUS`. When everything works, `rm -rf ~/indx-afc.old`.
 
 | Was (indx-afc) | Now (INDX Bridge) |
 | --- | --- |
@@ -358,7 +358,7 @@ On the INDX page under More, Settings, Extensions, "Box Turtle (AFC)" (beta.5: S
 | Setting | Default | What it does |
 |---|---|---|
 | `spool_join` | on | INDX's spool join and tool mapping stay on with the bridge. Off: a runout pauses |
-| `spool_ids` | on | AFC's spool id of each lane goes into INDX (`INDX_SET_SPOOL`). INDX's print check then stops a print whose spool, by Spoolman, has less than the file needs plus 10 %. An id typed on the INDX page stays when the lane has none in AFC |
+| `spool_ids` | on | AFC's spool id of each lane goes into INDX (`INDX_SET_SPOOL`). INDX's print check then stops a print whose spool, by Spoolman, has less than the file needs plus 10 %. An id typed on the INDX page stays when the lane has none in AFC. **Spoolman is optional:** without it in Moonraker, or for a spool whose grams it does not know, this does nothing and no print is stopped |
 | `print_check` | warn | At `INDX_PRINT_START`: a used tool whose spool is out, or an empty tool whose lane has filament. `off`, `warn` or `stop` |
 | `load_type` | none | Material for a load when the spool has none in AFC |
 | `prime_test` | off | Run INDX's `INDX_PRIME_TEST` after `INDX_BRIDGE_LOAD` |

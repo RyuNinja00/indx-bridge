@@ -48,7 +48,8 @@
 #   spools        AFC's spool id of each lane is written into INDX
 #                 (INDX_SET_SPOOL) before INDX's print start reads the ids,
 #                 so its print check knows the grams left. AFC still tells
-#                 Spoolman which spool is in use (spoolman_link: off).
+#                 Spoolman which spool is in use (spoolman_link: off). Only
+#                 with Spoolman set up in Moonraker: without it, nothing.
 #   runout        The lanes' prep sensors are given to INDX's spool join
 #                 ([indx_remap]), which INDX turns off for every tool manager:
 #                 the bridge tells it this manager only feeds the tools. A
@@ -71,7 +72,7 @@ import logging
 import math
 import sys
 
-VERSION = "0.3.13"
+VERSION = "0.3.14"
 # INDX commands the bridge wraps only where that INDX has them (no warning
 # when missing): _INDX_FIL_LOAD came with beta.15
 OPTIONAL_WRAPS = ("_INDX_FIL_LOAD", "_INDX_COLD_PULL_RUN", "_TC_LATCH_MOVE", "INDX_REMAP_PLAN", "INDX_PREFLIGHT")
@@ -963,6 +964,13 @@ class IndxBridge:
         except (TypeError, ValueError):
             return 0
 
+    def _lane_spool(self, lane):
+        """The lane's spool id, 0 for none, and for any without Spoolman (AFC
+        asks Moonraker at its PREP): an id kept from before says nothing then."""
+        if getattr(self.afc, "spoolman", True) is None:
+            return 0
+        return self._spool_id(getattr(lane, "spool_id", None))
+
     def _sync_spools(self):
         """AFC's spool id of each lane into INDX (t<n>_spool), for its print
         check and the grams it shows. A lane without one clears only an id
@@ -970,12 +978,14 @@ class IndxBridge:
         what called it."""
         if not self._setting("spool_ids") or self.printer.lookup_object("gcode_macro INDX_SET_SPOOL", None) is None:
             return
+        if not getattr(self.afc, "prep_done", True):
+            return      # AFC has not read its lanes' spools, nor asked for Spoolman, yet
         try:
             v = self._vars()
             old = dict((int(d), self._spool_id(i)) for d, i in dict(v.get("indx_bridge_spools") or {}).items())
             sent = {}
             for d, lane in sorted(self.lanes.items()):
-                sid, have = self._spool_id(getattr(lane, "spool_id", None)), self._spool_id(v.get("t%d_spool" % d))
+                sid, have = self._lane_spool(lane), self._spool_id(v.get("t%d_spool" % d))
                 if sid:
                     sent[d] = sid
                 elif not have or have != old.get(d):
@@ -1819,7 +1829,7 @@ class IndxBridge:
         for d in sorted(self.lanes):
             lane = self.lanes[d]
             synced = bool(getattr(lane, "_synced_to_extruder", False))
-            sid = self._spool_id(getattr(lane, "spool_id", None))
+            sid = self._lane_spool(lane)
             lines.append("  T%d <- %s: INDX %s; lane %s, prep %s, load %s%s%s%s%s"
                          % (d, lane.name, self._vars().get("t%d_material" % d) or "empty",
                             getattr(lane, "status", "?"), "yes" if lane.prep_state else "no",

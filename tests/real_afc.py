@@ -21,6 +21,7 @@
 import configparser
 import contextlib
 import importlib
+import json
 import math
 import os
 import re
@@ -408,6 +409,7 @@ class Webhooks:
 class Moonraker:
     """AFC's AFC_moonraker, with the spools a test gives it."""
     spools = {}
+    server = "http://spoolman"        # None: no [spoolman] in Moonraker
     spoolman_version = (0, 27, 0)
 
     def __init__(self, *a, **kw):
@@ -417,7 +419,7 @@ class Moonraker:
         return True
 
     def get_spoolman_server(self):
-        return "http://spoolman"
+        return self.server
 
     def check_for_td1(self):
         return False, False, False
@@ -681,17 +683,18 @@ class RealIndx(Indx):
         self.extrude(t, self.FEED)
 
 
-def setup(afc_mod, saved=None, filaments=None, opts=None):
+def setup(afc_mod, saved=None, filaments=None, opts=None, units=None):
     """A printer with AFC (its real code), INDX's stand-ins and the bridge,
     started as Klipper does, AFC's PREP run. saved: save_variables before the
-    start; filaments: {lane number: fn(filament)} before the start."""
+    start; filaments: {lane number: fn(filament)} before the start; units: what
+    AFC saved of its lanes."""
     import indx_bridge
     del LOG[:]
     fc = configparser.RawConfigParser(strict=False)
     tmp = tempfile.mkdtemp(prefix="afc-test-")
     fc.read_string(CONFIG % {"var": os.path.join(tmp, "AFC.var")})
     with open(os.path.join(tmp, "AFC.var.unit"), "w") as h:
-        h.write('{"system": {}}')
+        json.dump(dict({"system": {}}, **(units or {})), h)
     p = RealPrinter(fc)
     for n in range(1, LANES + 1):
         f = p.world.filament(n)
@@ -713,7 +716,12 @@ def setup(afc_mod, saved=None, filaments=None, opts=None):
         import ast
         sv[g.get("VARIABLE")] = ast.literal_eval(g.get("VALUE"))
     p.gcode.register_command("SAVE_VARIABLE", save_variable)
-    p.gcode.register_command("INDX_SET_SPOOL", lambda g: sv.__setitem__("t%d_spool" % g.get_int("TOOL"), g.get_int("ID")))
+    p.spools_set = []
+
+    def set_spool(g):
+        p.spools_set.append((g.get_int("TOOL"), g.get_int("ID")))
+        sv["t%d_spool" % g.get_int("TOOL")] = g.get_int("ID")
+    p.gcode.register_command("INDX_SET_SPOOL", set_spool)
     p.objects["gcode_macro INDX_SET_SPOOL"] = fakes.Macro()
     o = {"lanes": ",".join("lane%d" % (i + 1) for i in range(LANES))}
     o.update(opts or {})

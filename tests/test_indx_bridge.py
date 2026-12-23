@@ -1173,13 +1173,13 @@ if real:
             c = Config(p, {})
             c.getchoice = lambda k, choices, d=None: choices[d]
             pre = p.objects["indx_preflight"] = pm.IndxPreflight(c)
-            pre.asked = []
+            pre.asked, pre.need = [], 200.0
             grams = {12: 80.0, 34: 900.0}
 
             def fetch(filename, spools):
                 pre.asked.append(dict(spools))
-                return {"meta": {"filament_type": "PLA", "filament_weights": [200.0]},
-                        "spools": {t: grams[i] for t, i in spools.items()}, "error": ""}
+                return {"meta": {"filament_type": "PLA", "filament_weights": [pre.need]},
+                        "spools": {t: grams[i] for t, i in spools.items() if i in grams}, "error": ""}
             pre._fetch_blocking = fetch
             p.objects["print_stats"].get_status = lambda t: {"state": "printing", "filename": "x.gcode"}
             p.objects["gcode_macro INDX_SET_SPOOL"] = Macro()
@@ -1194,6 +1194,15 @@ if real:
             r = err(lambda: (g.cmd("INDX_REMAP_PLAN TOOL=0"), g.cmd("INDX_PREFLIGHT TOOL=0")))
             check("real: INDX's print check with lane1's spool at %s g, the file needs 200 g: %s" % ((80, "stopped") if short else (900, "goes on")),
                   pre.asked[-1] == {0: sid} and (("80 g left, the file needs 200 g" in (r or "")) if short else r is None), (r, pre.asked))
+        # grams nobody knows never stop a print, however much the file needs
+        pre.need = 5000.0
+        for sid, spoolman, what in ((None, None, "no Spoolman"), (12, None, "no Spoolman, an old id in AFC"),
+                                    (77, "http://x", "Spoolman set up but no answer for the spool"), (None, "http://x", "Spoolman set up, no spool on the lane")):
+            afc.spoolman, afc.lanes["lane1"].spool_id, pre.cache = spoolman, sid, None
+            del g.info[:]
+            r = err(lambda: (g.cmd("INDX_REMAP_PLAN TOOL=0"), g.cmd("INDX_PREFLIGHT TOOL=0")))
+            check("real: INDX's print check, a 5000 g file, %s: the print goes on, no word about a spool" % what,
+                  r is None and g.info and not any("spool" in m for m in g.info), (r, g.info))
 else:
     print("\n(give the path of INDX's klipper_extras/indx_remap.py to run the spool join tests against it too)")
 
