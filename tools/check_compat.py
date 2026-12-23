@@ -96,6 +96,7 @@ if t:
     check("INDX spool join (indx_remap.py)", t,
           [r"def _manager\(self\)", r"def _runout\(self, d", r"def _start_join\(self, d, to\)", r"def slicer_to_dock",
            r"self\.sensors\b", r"self\.dock_of\b", r"self\.sensor_names\b", r"def cmd_JOINED", r"filament:runout"])
+    check("INDX's print start reads the spool ids after INDX_REMAP_PLAN starts (indx_remap.py)", t, [r"INDX_REMAP_PLAN", r"t%d_spool"], fatal=False)
     check("INDX spool join, beta.5 queue (indx_remap.py)", t, [r"join_busy", r"join_next", r"def _watch"], fatal=False)
     if re.search(r"def _manager_owns_tools", t):
         print("  note  indx_remap.py has the feeder-manager change itself (patched or fixed upstream): the bridge's shim is idle")
@@ -111,7 +112,7 @@ if t:
           [r"class SpeedMode", r"class AssistActive", r"class AFCLaneState", r"class AFCMoveWarning", r"def sync_to_extruder",
            r"def unsync_to_extruder", r"def set_tool_loaded", r"def set_tool_unloaded", r"def move_to\(", r"def move_advanced\(",
            r"def _perform_pause_runout", r"def _perform_infinite_runout", r"def get_toolhead_pre_sensor_state", r"def do_enable",
-           r"fila_prep", r"dist_hub", r"load_es", r"homing_overshoot", r"def get_toolhead_endstop"])
+           r"fila_prep", r"self\.spool_id", r"dist_hub", r"load_es", r"homing_overshoot", r"def get_toolhead_endstop"])
 # Kalico (PR #1052) made gcmd a required argument of manual_home. An AFC
 # that does not pass it fails every homing move: loads, the ram, unloads,
 # INDX_BRIDGE_CALIBRATE ("Error occurred when trying to home to ...").
@@ -271,6 +272,8 @@ else:
           [r"\[gcode_macro LOAD_FILAMENT\]", r"\[gcode_macro _INDX_UNLOAD_PULL\]", r"\[gcode_macro _TC_LATCH_MOVE\]",
            r"\[gcode_macro INDX_UNLOAD\]", r"\[gcode_macro _INDX_CHANGE_TOOL\]",
            r"\[gcode_macro INDX_SET_TEMP\]", r"\[gcode_macro INDX_SET_MATERIAL\]", r"variable_unload_length", r"filament_presets"])
+    check("INDX's record of a tool's spool (INDX_SET_SPOOL; without it the lanes' spool ids stay out of INDX)", macros,
+          [r"\[gcode_macro INDX_SET_SPOOL\]"], fatal=False)
     check("INDX beta.5+ extras (prime test, notes)", macros, [r"\[gcode_macro INDX_PRIME_TEST\]", r"\[gcode_macro _INDX_NOTE\]"], fatal=False)
     if re.search(r"\[gcode_macro _INDX_FIL_LOAD\]", macros):
         print("  note  INDX's own loads call _INDX_FIL_LOAD, LOAD_FILAMENT is an alias (beta.15+): the bridge wraps both")
