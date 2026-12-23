@@ -2,6 +2,38 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.15
+
+The whole bridge read line by line against INDX `suite-beta` 451bd89, AFC main 790e74d (v1.3.0), AFC DEV 3d329be (1.3.5) and Kalico d13618c (no newer commits in any of them on 23 December 2026). None of this has run on a printer yet.
+
+**Filament pushed into still gears.** A push starts with a full-speed part that does not watch the buffer, measured from the load sensor. The bridge started it from there in four cases where the filament was already down the tube. It now marks the lane before every push, pull and way home (`indx_bridge_lost`), clears the mark only when a sensor or a finished load says where the filament is, and takes a marked lane home before it pushes:
+
+- after `INDX_COLD_PULL` (known since 0.3.13);
+- after Klipper stopped in the middle of a load, unload or calibration (known since 0.3.13);
+- **new:** after a tool was recorded empty by hand (the INDX page, `INDX_SET_MATERIAL TYPE=NONE`, which INDX also asks for after a misload). The next load pushed the whole `dist_hub`: 825 mm too far in the test on AFC's own code;
+- **new:** after an Eject that AFC could not finish, of a lane left at its tool's gears by a stopped load.
+
+Also: a stopped push leaves the buffer compressed, which made the next load refuse (`advance switch closed before the push`) before it could go home. It goes home first now, and before a G28, which would have parked the tool and picked it up again onto the filament. A load or calibration into gears that may still hold filament from a load that stopped part way is refused, with what to run.
+
+**Wrong temperature or material.**
+
+- **New:** a load in a paused print set the nozzle to the temperature of an *earlier* pause when that one ended without the bridge seeing a `RESUME` (the print was cancelled, or INDX resumed it itself). A PLA print could go on at the 250 C of the PETG print before it.
+- The **Load material** setting replaced a material INDX has no preset for (PCTG loaded and recorded as PETG). It now only fills in for a lane with no material, as the guide said. Such a material is an error that says what to give. Names like `Silk PLA` and `Rapid PETG` are read as PLA and PETG.
+- **New:** `INDX_BRIDGE_SYNC COLORS=1` dropped the temperature a tool was loaded at: INDX recorded the preset's, or none, and unloaded at that.
+
+**INDX's commands.**
+
+- **New:** `INDX_STOP` while one tool of `INDX_BRIDGE_LOAD_ALL` formed its tip was not seen until every other tool had loaded too. It now ends the run before the next tool, as INDX's own `INDX_LOAD_ALL` does.
+- What INDX refuses once its load runs is asked before the lane moves: the nozzle camera noted on the bed, no preset and no `TEMP=`, a `TEMP=` over the nozzle's rating.
+- The print start check put INDX's docks through the tool map a second time, so in a remapped print it checked the wrong lanes.
+- `INDX_BRIDGE_CALIBRATE` waits after a long host stall, as INDX's own setup moves do since 451bd89.
+
+**Smaller.** `INDX_BRIDGE_CALIBRATE LANE=ALL` leaves out lanes with an unfinished load, and prints the results it has when a later lane fails. `INDX_BRIDGE_STATUS` shows an unfinished load. `install.sh` says so when it finds no Kalico (it ended without a word).
+
+- Tests: 454 checks, 512 with INDX's files (its own `INDX_STOP` handler too), 58 on AFC's own code. 0.3.14 fails 39 of the new ones.
+
+After updating: restart the Klipper service, not only `RESTART`. If you did a cold pull or marked a tool empty before the update, nothing needs doing: AFC's own record of the lane is used too.
+
 ## 0.3.14
 
 - **Without Spoolman the spool ids do nothing at all.** Nothing needed Spoolman in 0.3.13 either, and INDX's print check only stops a print over grams it got from Spoolman, so an unknown amount never stopped one. But an old spool id in AFC's saved lanes still went to INDX, which then asked Moonraker for it at each print start. The bridge now passes ids on only when AFC found Spoolman in Moonraker, and clears the ones it gave INDX when Spoolman is gone.

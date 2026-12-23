@@ -145,6 +145,64 @@ p, afc, indx, remap, b, f, lane = setup(saved={"indx_bridge_lost": [0]}, filamen
 r = cmd(p, "INDX_BRIDGE_UNLOAD LANE=lane1")
 check("INDX_BRIDGE_UNLOAD on it: only brings the lane home", r is None and f.tip <= 12.0 and not b.lost and not any("INDX_UNLOAD TOOL" in l for l in LOG), (r, f.tip))
 
+# ---- the filament in the tube for other reasons: home first, then one push ----
+def loads_from_home(what, p, b, f):
+    f.most = 0.0
+    r = cmd(p, "INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+    check(what + ": the next load stops at the gears", r is None and on_gears(f) and f.most < LIMIT and not b.lost, (r, f.feed, f.tip, f.most, b.lost))
+
+
+p, afc, indx, remap, b, f, lane = setup()
+cmd(p, "INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+sv = p.objects["save_variables"].allVariables
+
+
+def marked_empty(g):
+    sv["t0_material"] = ""
+    indx.ev("filament_state", tool=0, loaded=0)
+
+
+p.gcode.register_command("MARK_EMPTY", marked_empty)
+f.held, f.feed, f.tip = False, 880.0, 880.0        # pulled out of the gears by hand
+f.settle()
+cmd(p, "MARK_EMPTY")
+loads_from_home("T0 recorded empty by hand", p, b, f)
+
+p, afc, indx, remap, b, f, lane = setup()
+
+
+def cold_pull(g):
+    p.gcode.run_script_from_command("_TC_LATCH_MOVE E=-10 F=2400 I=99\n_TC_LATCH_MOVE E=-65 F=900 I=99")
+    indx.sv["t0_material"] = "NONE"
+    indx.ev("filament_state", tool=0, loaded=0)
+
+
+p.gcode.register_command("_INDX_COLD_PULL_RUN", cold_pull)
+b._install_commands()
+cmd(p, "INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+r = cmd(p, "_INDX_COLD_PULL_RUN TOOL=0")
+check("cold pull: the lane followed, the filament is out of the gears and still in the tube", r is None and not f.held and f.tip > 800.0 and b.lost == {0}, (r, f.tip, b.lost))
+loads_from_home("a cold pull", p, b, f)
+
+for what, at, squeezed in (("Klipper stopped halfway down the tube", 480.0, 0.0), ("Klipper stopped with the filament pressed at the gears", 935.0, 9.0)):
+    p, afc, indx, remap, b, f, lane = setup(saved={"indx_bridge_lost": [0]}, filaments={
+        1: lambda x: (setattr(x, "tip", at), setattr(x, "feed", at + squeezed))})
+    loads_from_home(what, p, b, f)
+
+# an eject AFC cannot finish, of a lane left at its tool's gears
+p, afc, indx, remap, b, f, lane = setup(saved={"indx_bridge_rammed": [0]}, filaments={1: lambda x: (setattr(x, "tip", 935.0), setattr(x, "feed", 936.0))})
+f.slip_back = 1.0
+cmd(p, "LANE_UNLOAD LANE=lane1")
+del Errors.seen[:]
+check("an eject that fails ('Failed to eject'): the lane is remembered as in the tube", b.lost == {0} and not b.rammed and lane.load_state, (b.lost, b.rammed))
+f.slip_back = 0.0
+loads_from_home("an eject that failed", p, b, f)
+p, afc, indx, remap, b, f, lane = setup(saved={"indx_bridge_rammed": [0]}, filaments={1: lambda x: (setattr(x, "tip", 935.0), setattr(x, "feed", 936.0))})
+r = cmd(p, "LANE_UNLOAD LANE=lane1")
+short = [l for l in LOG if "eject" in l.lower() and "fail" in l.lower()]
+check("an eject of a lane at its tool's gears: all the way out, nothing left marked", r is None and not lane.raw_load_state and not b.lost and not b.rammed and not short,
+      (r, f.tip, b.lost, b.rammed, short))
+
 # ---- the switches' reports come after the homing trigger ----
 p, afc, indx, remap, b, f, lane = setup()
 p.world.lag = 0.1
