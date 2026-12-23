@@ -2,10 +2,11 @@
 
 Where the bridge stands, for the next session.
 
-## Current state (0.3.13, 2026-12-23)
+## Current state (0.3.14, 2026-12-23)
 
+- 0.3.14: the user has no Spoolman. `_lane_spool` gives 0 for every lane while `afc.spoolman` is None, and `_sync_spools` waits for `afc.prep_done`. Unknown grams must never stop a print.
 - 0.3.13: checked against INDX `suite-beta` 451bd89, AFC main 790e74d (v1.3.0), AFC DEV 3d329be (1.3.5), Kalico d13618c.
-- `tests/test_real_afc.py <AFC folder>` (45 checks) runs the bridge against AFC's own modules. `tests/real_afc.py` is the pretend printer under them: a small config loader, Klipper's modules as far as AFC uses them, filament with a path and a buffer, late switch reports (`world.lag`), a slipping lane (`slip_back`), a failing homing move (`world.failing`), Spoolman spools (`Moonraker.spools`). When a new AFC needs something Klipper has and the stand-in lacks, it fails with an AttributeError in AFC's code: add it there. **When AFC changes, run this first**, then bring `tests/fakes.py` in line with anything it shows.
+- `tests/test_real_afc.py <AFC folder>` (50 checks) runs the bridge against AFC's own modules. `tests/real_afc.py` is the pretend printer under them: a small config loader, Klipper's modules as far as AFC uses them, filament with a path and a buffer, late switch reports (`world.lag`), a slipping lane (`slip_back`), a failing homing move (`world.failing`), Spoolman spools (`Moonraker.spools`). When a new AFC needs something Klipper has and the stand-in lacks, it fails with an AttributeError in AFC's code: add it there. **When AFC changes, run this first**, then bring `tests/fakes.py` in line with anything it shows.
 - `tests/fakes.py` holds what used to be the first half of `test_indx_bridge.py`.
 - `lost` (saved as `indx_bridge_lost`): docks whose lane did not get home. Set before every move home, cleared when the load sensor proves it. A load or calibration goes home first (`_find_home`).
 - Spool ids: `_sync_spools`, from `INDX_BRIDGE_SYNC`, a load, and the wraps of `INDX_REMAP_PLAN` and `INDX_PREFLIGHT` (`INDX_REMAP_PLAN` fetches the spools and caches them for the check, so `before_prime` is too late). `indx_bridge_spools` is what the bridge wrote, so an id typed in INDX is not cleared.

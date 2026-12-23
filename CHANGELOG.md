@@ -2,6 +2,12 @@
 
 What changed in each version, newest first, and what to do after updating. The guide is `docs/indx-bridge.md`; "install step" numbers below refer to it. Until 0.3.0 the bridge was called indx-afc; the entries use the current names.
 
+## 0.3.14
+
+- **Without Spoolman the spool ids do nothing at all.** Nothing needed Spoolman in 0.3.13 either, and INDX's print check only stops a print over grams it got from Spoolman, so an unknown amount never stopped one. But an old spool id in AFC's saved lanes still went to INDX, which then asked Moonraker for it at each print start. The bridge now passes ids on only when AFC found Spoolman in Moonraker, and clears the ones it gave INDX when Spoolman is gone.
+- **With Spoolman:** the ids are no longer cleared and written again at every Klipper start; the bridge waits for AFC's PREP to read them.
+- Tests: INDX's own print check with a 5000 g file and no Spoolman, an old id, a spool Spoolman does not answer for, and no spool on the lane: the print goes on. A start, load, print start and unload on AFC's own code without Spoolman. 380 checks, 434 with INDX's files, 50 on AFC's own code.
+
 ## 0.3.13
 
 Checked against the INDX Suite's `suite-beta` 451bd89 (21 December 2026), AFC main 790e74d (v1.3.0) and AFC DEV 3d329be (1.3.5).

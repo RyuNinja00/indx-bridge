@@ -226,6 +226,31 @@ cmd(p, "LANE_UNLOAD LANE=lane1")
 cmd(p, "INDX_BRIDGE_SYNC")
 check("the spool ejected (AFC forgets its id): INDX's id is cleared too", not lane.spool_id and sv.get("t0_spool") == 0, (lane.spool_id, sv.get("t0_spool")))
 
+# ---- the start with a spool AFC saved: INDX's id is not taken out and put back ----
+saved = {"Turtle_1": {"lane1": {"spool_id": 56, "map": ["T0"]}}}
+p, afc, indx, remap, b, f, lane = setup(units=saved, saved={"t0_spool": 56, "indx_bridge_spools": {0: 56}})
+cmd(p, "INDX_BRIDGE_SYNC QUIET=1")       # the bridge's late check, after AFC's PREP
+check("a restart with the same spool: INDX's id stays, nothing written on the way",
+      p.objects["save_variables"].allVariables["t0_spool"] == 56 and p.spools_set == [], p.spools_set)
+
+# ---- no Spoolman (Moonraker has no [spoolman]) ----
+real_afc.Moonraker.server = None
+p, afc, indx, remap, b, f, lane = setup()
+sv = p.objects["save_variables"].allVariables
+check("no Spoolman: AFC says so, the bridge starts without a warning", afc.spoolman is None and b.enabled and not b.warnings, (afc.spoolman, b.warnings))
+rs = [cmd(p, c) for c in ("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA", "INDX_BRIDGE_SYNC", "INDX_REMAP_PLAN", "INDX_BRIDGE_STATUS", "INDX_BRIDGE_UNLOAD LANE=lane1")]
+check("no Spoolman: load, sync, print start, status and unload run, and nothing about spools is said or saved",
+      rs == [None] * 5 and p.spools_set == [] and not any("_spool" in k for k in sv) and not any(re.search(r"spool \d|spool ids", m) for m in p.gcode.info),
+      (rs, p.spools_set, sorted(sv), p.gcode.info))
+p, afc, indx, remap, b, f, lane = setup(units=saved)
+cmd(p, "INDX_REMAP_PLAN")
+check("no Spoolman, an old id in AFC's saved lanes: INDX does not get it", int(lane.spool_id) == 56 and p.spools_set == [], (lane.spool_id, p.spools_set))
+p, afc, indx, remap, b, f, lane = setup(units=saved, saved={"t0_spool": 56, "t1_spool": 7, "indx_bridge_spools": {0: 56}})
+cmd(p, "INDX_BRIDGE_SYNC QUIET=1")       # the bridge's late check, after AFC's PREP
+check("Spoolman taken away: the id the bridge gave INDX is cleared, one typed in INDX stays",
+      p.objects["save_variables"].allVariables["t0_spool"] == 0 and p.objects["save_variables"].allVariables["t1_spool"] == 7, p.spools_set)
+real_afc.Moonraker.server = "http://spoolman"
+
 check("no error logged that nobody showed", not Errors.seen, Errors.seen)
 check("nothing waited on its own G-code lock", no_deadlock(), [l for l in LOG if l.startswith("DEADLOCK")])
 print("\nAFC %s, its own code: %s" % (afc_mod.AFC_VERSION, "all ok" if not FAILS else "%d FAILED: %s" % (len(FAILS), "; ".join(FAILS))))
