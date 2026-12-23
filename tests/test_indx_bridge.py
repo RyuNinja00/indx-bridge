@@ -540,12 +540,18 @@ def run_all():
     check("load: an unknown material asks for TYPE=", r and "TYPE=" in r, r)
     p.objects["gcode_macro _INDX_BRIDGE"].variables["load_type"] = "PETG"
     del LOG[:]
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD TOOL=0"))
+    check("load: the Load material setting does not replace a material INDX has no preset for (0.3.14 loaded it as PETG)",
+          r and "SILK RAINBOW" in r and "TYPE=" in r and not any(l.startswith(("run LOAD_FILAMENT", "ram ")) for l in LOG), (r, LOG))
+    r = err(lambda: g.cmd("INDX_BRIDGE_LOAD_ALL"))
+    check("load all: the same, before any lane moves", r and "SILK RAINBOW" in r and not any(l.startswith("ram ") for l in LOG), (r, LOG))
+    afc.lanes["lane1"].material = None
     g.cmd("INDX_BRIDGE_LOAD TOOL=0")
-    check("load: the Load material setting fills in", any(l.startswith("run LOAD_FILAMENT TOOL=0 TYPE=PETG") for l in LOG), LOG)
-    check("load: AFC's PETG-CF is INDX's PETG preset; PA-CF is PA; PLA+ is PLA; PCTG is not PC",
-          b._material(types.SimpleNamespace(material="PETG-CF"), "") == "PETG" and b._material(types.SimpleNamespace(material="PA-CF"), "") == "PA"
-          and b._material(types.SimpleNamespace(material="PLA+"), "") == "PLA"
-          and b._material(types.SimpleNamespace(material="PCTG"), "") == "PETG")       # falls to the Load material setting
+    check("load: the Load material setting fills in for a lane with no material", any(l.startswith("run LOAD_FILAMENT TOOL=0 TYPE=PETG") for l in LOG), LOG)
+    mat = lambda m: b._material(types.SimpleNamespace(material=m, name="lane1"), "")
+    check("load: AFC's PETG-CF is INDX's PETG preset; PA-CF is PA; PLA+ and Silk PLA are PLA; none at all is the setting's",
+          [mat(m) for m in ("PETG-CF", "PA-CF", "PLA+", "Silk PLA", "Rapid PETG", "", "None")] == ["PETG", "PA", "PLA", "PLA", "PETG", "PETG", "PETG"])
+    check("load: PCTG is not PC, and not the setting's either", "PCTG" in (err(lambda: mat("PCTG")) or ""))
     p.objects["print_stats"].state = "printing"
     r = err(lambda: g.cmd("INDX_BRIDGE_LOAD TOOL=3 TYPE=PLA"))
     check("load: refused while printing", r and "while printing" in r, r)
@@ -943,6 +949,22 @@ def run_all():
     g.cmd("INDX_PRINT_START TOOLS=0")
     check("print start: off says nothing", not any("INDX Bridge !" in l for l in LOG), LOG)
 
+    # a remapped print (slicer T0 on T1, T1 on T2): INDX's DOCKS are docks already
+    p, afc, api, remap, b = setup()
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    sv.update({"t0_material": "PLA", "t1_material": "NONE", "t2_material": "PLA"})
+    p.objects["print_stats"].state = "printing"
+    remap.state, remap.map = "ok", {0: 1, 1: 2}
+    del LOG[:]
+    p.indx.ev("before_prime", docks="1,2", first=1)
+    says = [l for l in LOG if l.startswith("say INDX Bridge !")]
+    check("print start, a remapped print: the docks INDX names are checked as they are, not put through the map again",
+          len(says) == 1 and says[0].count("T1 is empty but lane2") == 1 and "T2" not in says[0], says)
+
+    lost_filament()
+    before_the_push()
+    stops_and_pauses()
+
     # ---- colors ----
     p, afc, api, remap, b = setup()
     g, sv = p.gcode, p.objects["save_variables"].allVariables
@@ -950,6 +972,256 @@ def run_all():
     g.cmd("INDX_BRIDGE_SYNC COLORS=1")
     check("sync COLORS=1: AFC's color into INDX for loaded tools only",
           "run INDX_SET_MATERIAL TOOL=0 TYPE=PLA COLOR=ff0000" in LOG and not any("INDX_SET_MATERIAL TOOL=1" in l for l in LOG), LOG)
+    sv.update({"t2_material": "PCTG", "t2_color": "", "t2_temp": 255})
+    g.cmd("INDX_BRIDGE_SYNC COLORS=1")
+    check("sync COLORS=1: the temperature the tool was loaded at stays (INDX would record the preset's, or 0 with no preset)",
+          "run INDX_SET_MATERIAL TOOL=2 TYPE=PCTG COLOR=ff0000 TEMP=255" in LOG, LOG)
+
+
+class Died(BaseException):
+    """Klipper stops in the middle of a move (an emergency stop, a shutdown)."""
+
+
+def lost_filament():
+    """The filament somewhere between the load sensor and the gears: known,
+    saved, and taken home before anything pushes the lane."""
+    def start(tip=0.0, saved=None, **kw):
+        def pre(p, afc):
+            p.objects["save_variables"].allVariables.update(saved or {})
+            if kw.get("pre"):
+                kw["pre"](p, afc)
+            for l in afc.lanes.values():
+                l.path = 940.0
+            afc.lanes["lane1"].tip = tip
+        p, afc, api, remap, b = setup(pre=pre)
+        return p, afc, b, afc.lanes["lane1"], p.objects["save_variables"].allVariables
+
+    def loads_from_home(what, p, b, lane):
+        """The next load: home first, then one push that never runs into the gears unwatched."""
+        lane.blind_past_gears = 0.0
+        del LOG[:]
+        r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA"))
+        seq = [l.split()[0] for l in LOG if l.startswith(("lane_move lane1 -", "ram lane1"))]
+        check(what + ": the next load takes the lane home first, then pushes, nothing past the gears unwatched",
+              r is None and seq == ["lane_move", "ram"] and lane.blind_past_gears == 0.0 and b.lost == set(), (r, seq, lane.blind_past_gears, b.lost))
+
+    def dies_in(lane, name):
+        real = getattr(lane, name)
+
+        def half(*a, **kw):
+            real(*a, **kw)
+            lane.tip = 500.0
+            raise Died()
+        half.__wrapped__ = real              # its signature: the bridge reads whether AFC wants a context
+        setattr(lane, name, half)
+
+    # INDX's cold pull leaves the plug in the tube
+    def cold(p, afc):
+        def run(c):
+            p.gcode.run_script_from_command("_TC_LATCH_MOVE E=-10 F=2400 I=99\n_TC_LATCH_MOVE E=-65 F=900 I=99")
+            p.indx.sv["t0_material"] = "NONE"
+            p.indx.ev("filament_state", tool=0, loaded=0)
+        p.gcode.register_command("_INDX_COLD_PULL_RUN", run)
+    p, afc, b, lane, sv = start(pre=cold)
+    p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+    p.gcode.cmd("_INDX_COLD_PULL_RUN TOOL=0 HOT=220 PULL=90")
+    p.reactor.run()
+    check("cold pull: the filament is known to be in the tube, also in save_variables", b.lost == {0} and sv.get("indx_bridge_lost") == [0], (b.lost, sv))
+    check("cold pull: said once, not as a tool marked empty by hand", not any("is recorded empty" in m for m in p.gcode.info), p.gcode.info[-3:])
+    loads_from_home("cold pull", p, b, lane)
+
+    # Klipper stops in the middle of the push, of the pull, of the calibration
+    for what, cmd, loaded, dies in (("a stop in the push", "INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA", False, "move_to"),
+                                    ("a stop in the unload's pull", "INDX_BRIDGE_UNLOAD LANE=lane1", True, "move_advanced"),
+                                    ("a stop in the calibration", "INDX_BRIDGE_CALIBRATE LANE=lane1", False, "move_to")):
+        p, afc, b, lane, sv = start()
+        if loaded:
+            p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+        dies_in(lane, dies)
+        try:
+            p.gcode.cmd(cmd)
+            died = False
+        except Died:
+            died = True
+        check(what + ": saved before the lane moves", died and sv.get("indx_bridge_lost") == [0], sv)
+        saved = dict(sv, t0_material="NONE")
+        p, afc, b, lane, sv = start(tip=500.0, saved=saved)
+        loads_from_home(what + ", restarted", p, b, lane)
+
+    # stopped at the gears: the buffer is compressed, the tool on the head, nothing homed
+    p, afc, b, lane, sv = start(tip=950.0, saved={"indx_bridge_lost": [0], "active_tool": 0})
+    p.objects["toolhead"].homed = ""
+    p.gcode.register_command("G28", lambda c: LOG.append("homed, filament at %.0f" % lane.tip))
+    del LOG[:]
+    r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA"))
+    check("stopped with the filament at the gears: not refused for the compressed buffer, and the lane is home before G28 (which would "
+          "park the tool and pick it up onto the filament)", r is None and "homed, filament at 0" in LOG, (r, LOG))
+
+    # recorded empty by hand (the INDX page; what INDX asks for after a misload)
+    p, afc, b, lane, sv = start()
+    p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+
+    def mark_empty(c):
+        sv["t%d_material" % c.get_int("TOOL")] = ""
+        p.indx.ev("filament_state", tool=c.get_int("TOOL"), loaded=0)
+    p.gcode.register_command("MARK_EMPTY", mark_empty)
+    del LOG[:]
+    p.gcode.cmd("MARK_EMPTY TOOL=0")
+    p.reactor.run()
+    check("a tool recorded empty by hand: its lane is known to be somewhere in the tube, nothing moves, said so",
+          b.lost == {0} and synced(afc) == [] and not any(l.startswith("lane_move") for l in LOG)
+          and any("T0 is recorded empty" in m for m in p.gcode.info), (b.lost, p.gcode.info[-2:]))
+    lane.tip = 700.0
+    loads_from_home("recorded empty by hand", p, b, lane)
+    p.gcode.cmd("INDX_BRIDGE_UNLOAD LANE=lane1")
+    p.reactor.run()
+    check("an unload of the bridge's is not one by hand: nothing left marked", b.lost == set() and lane.tip == 0.0, (b.lost, lane.tip))
+    p.gcode.cmd("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA")
+    p.gcode.cmd("INDX_UNLOAD TOOL=0 CONFIRM=1")
+    p.reactor.run()
+    check("... nor is INDX's own unload", b.lost == set() and lane.tip == 0.0, (b.lost, lane.tip))
+
+    # AFC's own mark alone (an older bridge's cold pull, filament moved by AFC)
+    p, afc, b, lane, sv = start(tip=600.0)
+    lane.loaded_to_hub = True
+    loads_from_home("only AFC knows the filament is past the load sensor", p, b, lane)
+
+    # a finished load says where the filament is, however it was fed
+    p, afc, b, lane, sv = start(saved={"indx_bridge_lost": [0]})
+    p.gcode.cmd("LOAD_FILAMENT TOOL=0 TYPE=PLA RAM=0")
+    check("a load that finished clears the mark", b.lost == set() and sv.get("indx_bridge_lost") == [], b.lost)
+
+    # an eject of a lane pushed to its tool
+    p, afc, b, lane, sv = start(tip=946.0, saved={"indx_bridge_rammed": [0]})
+    p.gcode.locked += 1
+    afc.LANE_UNLOAD(lane, **afc_kw(p.gcode))
+    p.gcode.locked -= 1
+    check("eject of a lane at its tool's gears that does not come out: remembered as in the tube, not forgotten; AFC told to bring it home first",
+          b.rammed == set() and b.lost == {0} and lane.loaded_to_hub, (b.rammed, b.lost, lane.loaded_to_hub))
+    lane.raw_load_state = False
+    p.gcode.locked += 1
+    afc.LANE_UNLOAD(lane, **afc_kw(p.gcode))
+    p.gcode.locked -= 1
+    check("... and out of the lane: nothing left marked", b.lost == set(), b.lost)
+
+    # gears that may hold filament from a load that stopped part way
+    p, afc, b, lane, sv = start(saved={"indx_bridge_fed": {0: 215.0}})
+    del LOG[:]
+    for c in ("INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA", "INDX_BRIDGE_CALIBRATE LANE=lane1"):
+        r = err(lambda: p.gcode.cmd(c))
+        check("%s with gears that may hold filament: refused, nothing moved" % c.split()[0],
+              r and "INDX_BRIDGE_UNLOAD LANE=lane1" in r and not any(l.startswith(("lane_", "ram ", "run INDX_CHANGE")) for l in LOG), (r, LOG))
+    p.gcode.cmd("INDX_BRIDGE_STATUS")
+    check("... INDX_BRIDGE_STATUS and get_status show it", "LOAD NOT FINISHED" in p.gcode.info[-1] and b.get_status(0)["fed"] == [0], p.gcode.info[-1])
+
+
+def before_the_push():
+    """What INDX's load refuses once it runs, before the lane moves."""
+    p, afc, api, remap, b = setup()
+    g, sv = p.gcode, p.objects["save_variables"].allVariables
+    p.objects["gcode_macro _INDX_CAM_BED_CHECK"] = Macro()
+
+    def cam(c):
+        raise GError("INDX: %s works low over the bed: take the camera off the bed first, nothing moved." % c.get("WHAT"))
+    g.register_command("_INDX_CAM_BED_CHECK", cam)
+
+    def still(what, cmd, word):
+        del LOG[:]
+        r = err(lambda: g.cmd(cmd))
+        check("before the push: " + what, r and word in r and not any(l.startswith(("ram ", "lane_", "run INDX_CHANGE_TOOL")) for l in LOG), (r, LOG))
+    still("a TYPE INDX has no preset for and no TEMP=", "LOAD_FILAMENT TOOL=0 TYPE=PCTG", "no filament preset for PCTG")
+    still("no TYPE= and no TEMP=", "LOAD_FILAMENT TOOL=0", "no TYPE=")
+    still("TEMP= over the nozzle's rating", "LOAD_FILAMENT TOOL=0 TYPE=PC TEMP=320", "300 C")
+    sv["cam_on_bed"] = 1
+    still("the nozzle camera noted on the bed, INDX's own message", "INDX_BRIDGE_LOAD LANE=lane1 TYPE=PLA", "camera off the bed")
+    sv["cam_on_bed"] = 0
+    g.cmd("LOAD_FILAMENT TOOL=0 TYPE=PCTG TEMP=255")
+    check("a TYPE with no preset and its TEMP= loads as INDX does", "feed T0 following=lane1" in LOG, LOG)
+
+    # calibration: after a long host stall, and what the lanes before a failure got
+    p, afc, api, remap, b = setup()
+    g = p.gcode
+    for l in afc.lanes.values():
+        l.path = 1200.0
+    p.objects["gcode_macro _INDX_STALL_HOLD"] = Macro()
+    held = [True]
+
+    def hold(c):
+        if held[0]:
+            raise GError("%s: Klipper was held up 3.0 s. Nothing moved." % c.get("WHAT"))
+    g.register_command("_INDX_STALL_HOLD", hold)
+    del LOG[:]
+    r = err(lambda: g.cmd("INDX_BRIDGE_CALIBRATE LANE=lane1"))
+    check("calibrate right after Klipper was held up: INDX's wait counts, nothing moved",
+          r and "INDX_BRIDGE_CALIBRATE: Klipper was held up" in r and not any(l.startswith("lane_") for l in LOG), (r, LOG))
+    held[0] = False
+    afc.lanes["lane4"].homing_fails = True
+    b.rammed.add(2)
+    del g.info[:]
+    r = err(lambda: g.cmd("INDX_BRIDGE_CALIBRATE LANE=ALL"))
+    done = [m for m in g.info if m.startswith("INDX Bridge calibration:")]
+    # T0 is the reference tool: lane2, then lane4 (fails) before lane1
+    check("calibrate ALL: a lane with an unfinished load is left out, and one that fails does not hide the results before it",
+          r and "lane4" in r and len(done) == 1 and "lane2 to T1's gears" in done[0]
+          and any("not calibrating lane3 (an unfinished load" in m for m in g.info), (r, g.info))
+
+
+def stops_and_pauses():
+    # INDX_STOP in a load of every lane: one run, as INDX_LOAD_ALL
+    p, afc, api, remap, b = setup()
+    g = p.gcode
+    p.objects["indx_load_stop"] = object()
+    said, asked = [], []
+
+    def stop(c):
+        said.append(c.get_raw_command_parameters())
+        if c.get("AT", "") == "next" and c.get("ARM", "") == "2" and asked:
+            raise GError("INDX_LOAD_ALL: stopped by INDX_STOP before the load of T2.")
+    g.register_command("_INDX_LOAD_STOP", stop)
+    g.cmd("INDX_BRIDGE_LOAD_ALL TYPE=PLA")
+    check("load all: armed once for all its tools, asked before each, off at the end",
+          said[0] == "ARM=1 CHAIN=1" and [s for s in said if "AT=next" in s] == ["ARM=%d CHECK=1 AT=next" % d for d in (1, 2, 3, 0)]
+          and said[-1] == "CHAIN=0", said)
+    p, afc, api, remap, b = setup()
+    p.objects["indx_load_stop"] = object()
+    asked.append(True)
+    p.gcode.register_command("_INDX_LOAD_STOP", stop)
+    r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD_ALL TYPE=PLA"))
+    check("load all: INDX_STOP while T1's tip is formed ends it before T2",
+          r and "INDX_STOP" in r and [l for l in LOG if l.startswith("feed")] == ["feed T1 following=lane2"], (r, LOG))
+
+    # the temperature a paused load goes back to is this pause's print's
+    def reload_in_pause(p, target, typ, pos, how="PAUSE"):
+        heat = p.objects["toolhead"].ext.heater
+        p.objects["virtual_sdcard"].pos = pos
+        p.objects["print_stats"].state, heat.target = "printing", target
+        p.gcode.cmd(how)
+        p.gcode.cmd("INDX_BRIDGE_UNLOAD TOOL=0")
+        heat.target = 0.0
+        p.objects["AFC"].lanes["lane1"].rammed = False       # the buffer, free again
+        del LOG[:]
+        p.gcode.cmd("INDX_BRIDGE_LOAD TOOL=0 TYPE=%s" % typ)
+        return [l for l in LOG if "SRC=INDX_BRIDGE" in l]
+
+    class Sd:
+        pos = 0
+
+        def get_status(self, t):
+            return {"file_position": self.pos}
+    for what, how in (("the first pause ended in a cancel", "PAUSE"), ("INDX held the print itself (its base PAUSE)", "BASE_PAUSE")):
+        def base(p, afc):
+            p.objects["virtual_sdcard"] = Sd()
+            p.gcode.register_command("BASE_PAUSE", p.indx.c_pause)
+        p, afc, api, remap, b = setup(pre=base)
+        sv = p.objects["save_variables"].allVariables
+        sv["t0_material"] = "PETG"
+        p.gcode.cmd("_INDX_CHANGE_TOOL TOOL=0")
+        first = reload_in_pause(p, 250.0, "PETG", 1000)
+        p.objects["pause_resume"].is_paused = False          # ended without AFC's RESUME
+        second = reload_in_pause(p, 210.0, "PLA", 2000, how)
+        check("paused load: %s, and the next pause's load goes back to its own temperature (0.3.14: 250 for a PLA print)" % what,
+              first == ["run INDX_SET_TEMP TARGET=250.0 WAIT=0 SRC=INDX_BRIDGE"]
+              and second == ["run INDX_SET_TEMP TARGET=210.0 WAIT=0 SRC=INDX_BRIDGE"], (first, second))
 
 
 def spool_join(remap_cls, tag):
@@ -1159,6 +1431,36 @@ if real:
 
     print("\n--- with INDX's own indx_remap.py: %s" % real)
     spool_join(RealRemap, "real: ")
+
+    # INDX's own INDX_STOP (indx_api.py's LoadStop) in a load of every lane
+    ap = os.path.join(os.path.dirname(os.path.abspath(real)), "indx_api.py")
+    if os.path.exists(ap) and "class LoadStop" in open(ap, encoding="utf-8").read():
+        spec = importlib.util.spec_from_file_location("indx_api_real", ap)
+        am = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(am)
+        for at in ("tip", "never"):
+            def with_stop(p, afc):
+                ls = p.objects["indx_load_stop"] = am.LoadStop(p)
+                g, load = p.gcode, p.gcode.register_command("LOAD_FILAMENT", None)
+
+                def indx_load(c):
+                    t = c.get_int("TOOL")
+                    g.run_script_from_command("_INDX_LOAD_STOP ARM=%d" % t)
+                    load(c)
+                    g.run_script_from_command("_INDX_LOAD_STOP END=1")
+                    LOG.append("tip T%d formed" % t)
+                    if at == "tip" and t == 1:
+                        ls.request()                 # INDX_STOP arrives now
+                g.register_command("LOAD_FILAMENT", indx_load)
+            p, afc, api, remap, b = setup(pre=with_stop)
+            r = err(lambda: p.gcode.cmd("INDX_BRIDGE_LOAD_ALL TYPE=PLA"))
+            tips = [l for l in LOG if l.startswith("tip ")]
+            if at == "tip":
+                check("real: INDX_STOP while one tool of INDX_BRIDGE_LOAD_ALL forms its tip: the tools after it are not loaded",
+                      tips == ["tip T1 formed"] and r and "stopped by INDX_STOP" in r, (tips, r))
+            else:
+                check("real: without a stop every lane loads, and INDX's stop is off again",
+                      r is None and len(tips) == 4 and not p.objects["indx_load_stop"].running(), (r, tips))
 
     # INDX's own print check, with the ids the bridge gives it
     pf = os.path.join(os.path.dirname(os.path.abspath(real)), "indx_preflight.py")

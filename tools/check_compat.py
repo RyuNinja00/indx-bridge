@@ -112,7 +112,7 @@ if t:
           [r"class SpeedMode", r"class AssistActive", r"class AFCLaneState", r"class AFCMoveWarning", r"def sync_to_extruder",
            r"def unsync_to_extruder", r"def set_tool_loaded", r"def set_tool_unloaded", r"def move_to\(", r"def move_advanced\(",
            r"def _perform_pause_runout", r"def _perform_infinite_runout", r"def get_toolhead_pre_sensor_state", r"def do_enable",
-           r"fila_prep", r"self\.spool_id", r"dist_hub", r"load_es", r"homing_overshoot", r"def get_toolhead_endstop"])
+           r"fila_prep", r"self\.spool_id", r"dist_hub", r"loaded_to_hub", r"load_es", r"homing_overshoot", r"def get_toolhead_endstop"])
 # Kalico (PR #1052) made gcmd a required argument of manual_home. An AFC
 # that does not pass it fails every homing move: loads, the ram, unloads,
 # INDX_BRIDGE_CALIBRATE ("Error occurred when trying to home to ...").

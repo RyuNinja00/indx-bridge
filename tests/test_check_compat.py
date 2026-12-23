@@ -120,5 +120,12 @@ check("a direct call to an AFC method that requires gcmd (0.3.9's set_tool_loade
 lines = run_scan("self._afc(want.set_tool_loaded, normal_toolchange=True)\nlane.do_enable(True)\n")
 check("the same call through _afc(): ok", any(l.startswith("  ok") for l in lines) and not any("FAIL" in l for l in lines), lines)
 
+# install.sh with no Kalico to be found: 0.3.14 ended without a word
+INSTALL = os.path.join(os.path.dirname(CHECK), "..", "install.sh")
+with tempfile.TemporaryDirectory() as d:
+    env = {"HOME": d, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    r = subprocess.run(["bash", INSTALL], capture_output=True, text=True, env=env, cwd=d)
+    check("install.sh without a Kalico folder says so and stops", r.returncode == 1 and "No Klipper/Kalico found" in r.stdout, (r.returncode, r.stdout, r.stderr))
+
 print("all ok" if not fails else "%d FAILED" % fails)
 sys.exit(1 if fails else 0)

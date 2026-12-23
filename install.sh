@@ -18,6 +18,8 @@ find_klipper() {
   for d in "$HOME/klipper" "$HOME/kalico" "$HOME"/kalico-*; do
     [ -d "$d/klippy" ] && { echo "$d"; return; }
   done
+  # none: not a failure here, or set -e ends the script before the message below
+  return 0
 }
 KLIPPER_DIR="${KLIPPER_DIR:-$(find_klipper)}"
 [ -n "$KLIPPER_DIR" ] && [ -d "$KLIPPER_DIR/klippy" ] || { echo "No Klipper/Kalico found. Run: KLIPPER_DIR=<its folder> $0"; exit 1; }

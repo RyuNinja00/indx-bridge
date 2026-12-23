@@ -2,22 +2,27 @@
 
 Where the bridge stands, for the next session.
 
-## Current state (0.3.14, 2026-12-23)
+## Current state (0.3.15, 2026-12-23)
 
+- 0.3.15: a line-by-line review against INDX `suite-beta` 451bd89, AFC main 790e74d (v1.3.0), AFC DEV 3d329be (1.3.5), Kalico d13618c. The five known bugs of 0.3.13 are fixed, and six new ones found by it (`CHANGELOG.md`). Not run on the printer yet.
+- **`lost` (saved as `indx_bridge_lost`) is the rule for every lane move now:** set before a push, a pull and the way home; cleared by the load sensor (`_lane_home`), at the gears (`_pickup_and_ram`, together with `rammed`), and by a finished load. `_in_tube` asks it, plus AFC's own `lane.loaded_to_hub`, before every push. **A new code path that moves a lane must set it first.** `rammed` and `lost` never both count: `lost` wins.
+- `_ev_filament_state` with LOADED=0 and no pull of the bridge's behind it means "recorded empty by hand": `lost`.
+- `fed` (a load that stopped in its feed) blocks a ram and a calibration (`_check_fed`), not a plain retry of the load (the lane is still `rammed` then).
+- `_preflight`: what INDX's `_INDX_FIL_LOAD` refuses that `screen.actions` does not say. When INDX adds a refusal there, add it here.
+- `resume_temp` is (pause id, target): `_pause_id` is the file, its position and the tool on the head.
+- `INDX_BRIDGE_LOAD_ALL` drives INDX's `_INDX_LOAD_STOP` with CHAIN=1 as `INDX_LOAD_ALL` does. The tests run INDX's real `LoadStop` (`indx_api.py` next to the `indx_remap.py` you give them).
 - 0.3.14: the user has no Spoolman. `_lane_spool` gives 0 for every lane while `afc.spoolman` is None, and `_sync_spools` waits for `afc.prep_done`. Unknown grams must never stop a print.
-- 0.3.13: checked against INDX `suite-beta` 451bd89, AFC main 790e74d (v1.3.0), AFC DEV 3d329be (1.3.5), Kalico d13618c.
-- `tests/test_real_afc.py <AFC folder>` (50 checks) runs the bridge against AFC's own modules. `tests/real_afc.py` is the pretend printer under them: a small config loader, Klipper's modules as far as AFC uses them, filament with a path and a buffer, late switch reports (`world.lag`), a slipping lane (`slip_back`), a failing homing move (`world.failing`), Spoolman spools (`Moonraker.spools`). When a new AFC needs something Klipper has and the stand-in lacks, it fails with an AttributeError in AFC's code: add it there. **When AFC changes, run this first**, then bring `tests/fakes.py` in line with anything it shows.
+- `tests/test_real_afc.py <AFC folder>` (58 checks) runs the bridge against AFC's own modules. `tests/real_afc.py` is the pretend printer under them: a small config loader, Klipper's modules as far as AFC uses them, filament with a path and a buffer, late switch reports (`world.lag`), a slipping lane (`slip_back`), a failing homing move (`world.failing`), Spoolman spools (`Moonraker.spools`). When a new AFC needs something Klipper has and the stand-in lacks, it fails with an AttributeError in AFC's code: add it there. **When AFC changes, run this first**, then bring `tests/fakes.py` in line with anything it shows.
 - `tests/fakes.py` holds what used to be the first half of `test_indx_bridge.py`.
-- `lost` (saved as `indx_bridge_lost`): docks whose lane did not get home. Set before every move home, cleared when the load sensor proves it. A load or calibration goes home first (`_find_home`).
 - Spool ids: `_sync_spools`, from `INDX_BRIDGE_SYNC`, a load, and the wraps of `INDX_REMAP_PLAN` and `INDX_PREFLIGHT` (`INDX_REMAP_PLAN` fetches the spools and caches them for the check, so `before_prime` is too late). `indx_bridge_spools` is what the bridge wrote, so an id typed in INDX is not cleared.
 
-**Known bugs, not fixed yet** (found 2026-12-23, a prototype for the first four exists in the Claude project's `claude/deep-dive-2026-12-23.md`):
+**Known limits, left as they are:**
 
-1. A load after `INDX_COLD_PULL` pushes the whole `dist_hub` although the filament is still in the tube. Mark the dock `lost` in `_cmd_latch_move`.
-2. The same after Klipper stopped in the middle of a push or a pull. Mark it `lost` before the push in `_pickup_and_ram` and `_calibrate`, and before the pull in `_cmd_unload_pull`; clear it once at the gears.
-3. INDX can refuse a load after the lane has pushed (the nozzle camera noted on the bed, since 451bd89; a TYPE with no preset and no TEMP). Ask first.
-4. `_ev_before_prime` maps `DOCKS` through the tool map, but INDX sends docks already mapped.
-5. `load_type` also replaces a material INDX has no preset for, not only a missing one.
+- `LANE_MOVE` by hand is not tracked.
+- A load that fails in a paused print leaves the head where INDX's load left it, not at the pause park.
+- AFC's `HUB_LOAD` never ends on a `hub: direct` lane (AFC's own code waits for a hub that is not there). Nothing in the bridge calls it.
+- AFC's Eject after a failed load is refused with "or the Unload button", which does nothing then. The user chose to leave it (11 December).
+- `before_prime`'s `DOCKS` as docks is checked against the open beta only, not the closed ones.
 
 ## Before (0.3.12, 2026-12-10)
 
@@ -63,6 +68,8 @@ Nothing here ran on the printer, AFC or Kalico. These are stand-ins only.
 
 ## Next on the printer
 
+- 0.3.15, first: T0 loaded, `INDX_COLD_PULL TOOL=0`, then `INDX_BRIDGE_LOAD LANE=lane1`, a hand on the emergency stop. Expected: `lane1's filament is somewhere in its tube: back to its load sensor first`, the lane runs home, then one push that stops at the gears.
+- 0.3.15: `INDX_BRIDGE_LOAD_ALL` with two empty tools, `INDX_STOP` while the first forms its tip. Expected: the first finishes, the second is not picked up.
 - 0.3.13: `INDX_BRIDGE_STATUS` shows `spool <id>` for each lane that has one in AFC, and the INDX page shows the same id for its tool. A small print then starts as before; one that needs more than a spool holds is stopped before heating, naming the grams.
 - 0.3.13: `INDX_BRIDGE_UNLOAD LANE=lane1`, then `INDX_BRIDGE_LOAD LANE=lane1`: one push, stopping at the gears, no error.
 - With a lane loaded at its sensor and the tool empty, press Load on the INDX page (or `INDX_LOAD TOOL=0 TYPE=PLA`). Expected: `INDX Bridge: lane1 to T0's gears ...`, then `lane1 follows T0's load`, and the load completes.
